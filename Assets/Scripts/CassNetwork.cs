@@ -98,6 +98,8 @@ namespace CassPrototype
         public int CloudSaveSuccesses { get; private set; }
         public int CloudSaveFailures { get; private set; }
         public string CloudStatus { get; private set; } = "OFFLINE";
+        public string LastLoginError { get; private set; } = "";
+        public bool LoginBlockedByPlayerCreation { get; private set; }
         public bool VoiceMuted { get; private set; }
         // Persisted device id: generated once on first run and reused for every login,
         // so LoginWithCustomID always resolves to the same PlayFab account.
@@ -372,6 +374,8 @@ namespace CassPrototype
             if (loggingIn) return;
             loggingIn = true;
             PlayFabLoginAttempts++;
+            LastLoginError = "";
+            LoginBlockedByPlayerCreation = false;
             PlayFabSettings.staticSettings.TitleId = playFabTitleId.Trim();
             LoginWithCustomIDRequest request = BuildLoginRequest(forceCreate);
             Debug.Log("[CASS] PlayFab login request customId=" + request.CustomId + " createAccount=" + request.CreateAccount);
@@ -382,6 +386,8 @@ namespace CassPrototype
         {
             loggingIn = false;
             forceCreateRetry = false;
+            LastLoginError = "";
+            LoginBlockedByPlayerCreation = false;
             ApplyLoginResult(result);
             RequestCloudProgress();
             AddSystemLine("PLAYFAB CONNECTED - PROGRESS SYNCED TO ACCOUNT");
@@ -421,7 +427,31 @@ namespace CassPrototype
             savePending = false;
             PlayFabId = PlayerPrefs.GetString(PlayFabIdPrefKey, "");
             CloudStatus = "OFFLINE";
+            LastLoginError = "";
+            LoginBlockedByPlayerCreation = false;
             RaiseState();
+        }
+
+        // Turns a PlayFab login error into chat/panel lines the player can act on.
+        // PlayerCreationDisabled (22000) is a title setting, not a bad Title ID: the
+        // title 7900B API is reachable but blocks creating new accounts from clients.
+        public static string[] BuildLoginFailureLines(PlayFabError error, string titleId)
+        {
+            string title = string.IsNullOrEmpty(titleId) ? PlayFabTitleIdPlaceholder : titleId.Trim();
+            if (error != null && error.Error == PlayFabErrorCode.PlayerCreationDisabled)
+            {
+                return new[]
+                {
+                    "PLAYFAB LOGIN BLOCKED - TITLE " + title + " HAS CLIENT PLAYER CREATION DISABLED",
+                    "ENABLE IT IN PLAYFAB GAME MANAGER > SETTINGS > API FEATURES > ALLOW NEW PLAYERS VIA ANONYMOUS LOGIN"
+                };
+            }
+            if (error != null && error.Error == PlayFabErrorCode.InvalidTitleId)
+                return new[] { "PLAYFAB LOGIN FAILED - INVALID TITLE ID " + title };
+            if (error != null && error.Error == PlayFabErrorCode.AccountNotFound)
+                return new[] { "PLAYFAB LOGIN FAILED - ACCOUNT NOT FOUND FOR SAVED CUSTOM ID" };
+            string detail = error != null && !string.IsNullOrEmpty(error.ErrorMessage) ? error.ErrorMessage : "UNKNOWN ERROR";
+            return new[] { "PLAYFAB LOGIN FAILED - CHECK TITLE ID " + title + " (" + detail + ")" };
         }
 
         void OnPlayFabLoginError(PlayFabError error)
@@ -435,10 +465,16 @@ namespace CassPrototype
                 return;
             }
             forceCreateRetry = false;
-            CloudStatus = "LOGIN FAILED";
+            bool creationBlocked = error != null && error.Error == PlayFabErrorCode.PlayerCreationDisabled;
+            LoginBlockedByPlayerCreation = creationBlocked;
+            LastLoginError = error != null
+                ? (string.IsNullOrEmpty(error.ErrorMessage) ? error.Error.ToString() : error.ErrorMessage)
+                : "unknown error";
+            CloudStatus = creationBlocked ? "LOGIN BLOCKED" : "LOGIN FAILED";
             string msg = error != null ? error.GenerateErrorReport() : "unknown error";
             Debug.LogWarning("[CASS] PlayFab login failed: " + msg);
-            AddSystemLine("PLAYFAB LOGIN FAILED - CHECK TITLE ID");
+            string[] lines = BuildLoginFailureLines(error, playFabTitleId);
+            for (int i = 0; i < lines.Length; i++) AddSystemLine(lines[i]);
             RaiseState();
         }
 

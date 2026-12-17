@@ -44,11 +44,7 @@ namespace CassPrototype.EditorTools
                 "loading screen 5-10s 0-100 duration=" + (loadCheck != null ? loadCheck.duration.ToString("0.0") : "missing") + "s");
             EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
             CassNetwork.AutoConnectEnabled = false; // batch smoke never dials live Photon / PlayFab
-            PlayerPrefs.DeleteKey(ScooterCustomise.PrefCustomised);
-            PlayerPrefs.DeleteKey(ScooterCustomise.PrefRed);
-            PlayerPrefs.DeleteKey(ScooterCustomise.PrefGreen);
-            PlayerPrefs.DeleteKey(ScooterCustomise.PrefBlue);
-            PlayerPrefs.DeleteKey(ScooterCustomise.PrefMetallic);
+            ScooterCustomise.DeleteAllPrefs();
             HudCustomiser.DeleteAllPrefs();
             PlayerPrefs.Save();
             stage = 0; stageTime = 0f; failures = 0;
@@ -1163,6 +1159,36 @@ namespace CassPrototype.EditorTools
             Check(net.IsPlayFabLoggedIn && !net.LastAccountNewlyCreated && net.CustomId == freshCustom,
                 "returning login resolves the same PlayFab account, no new account created");
             net.ClearLoginState();
+            PlayFab.PlayFabError creationErr = new PlayFab.PlayFabError
+            {
+                Error = PlayFab.PlayFabErrorCode.PlayerCreationDisabled,
+                ErrorMessage = "Player creations have been disabled for this API."
+            };
+            string[] creationLines = CassNetwork.BuildLoginFailureLines(creationErr, "7900B");
+            Check(creationLines.Length == 2 && creationLines[0].Contains("PLAYFAB LOGIN BLOCKED") &&
+                  creationLines[0].Contains("7900B") && creationLines[0].Contains("CLIENT PLAYER CREATION DISABLED") &&
+                  creationLines[1].Contains("API FEATURES") && creationLines[1].Contains("ANONYMOUS LOGIN"),
+                "PlayerCreationDisabled error explains the Game Manager fix line='" + (creationLines.Length > 0 ? creationLines[0] : "") + "'");
+            string[] badTitleLines = CassNetwork.BuildLoginFailureLines(
+                new PlayFab.PlayFabError { Error = PlayFab.PlayFabErrorCode.InvalidTitleId, ErrorMessage = "bad title" }, "7900B");
+            Check(badTitleLines.Length == 1 && badTitleLines[0].Contains("INVALID TITLE ID") && badTitleLines[0].Contains("7900B"),
+                "InvalidTitleId login error names the title id");
+            string[] genericLines = CassNetwork.BuildLoginFailureLines(
+                new PlayFab.PlayFabError { Error = (PlayFab.PlayFabErrorCode)9999, ErrorMessage = "service down" }, "7900B");
+            Check(genericLines.Length == 1 && genericLines[0].Contains("PLAYFAB LOGIN FAILED") && genericLines[0].Contains("service down"),
+                "generic login error carries the PlayFab message");
+            MethodInfo loginErrorMethod = typeof(CassNetwork).GetMethod("OnPlayFabLoginError", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (loginErrorMethod != null) loginErrorMethod.Invoke(net, new object[] { creationErr });
+            netUi.Refresh();
+            Check(net.LoginBlockedByPlayerCreation && net.CloudStatus == "LOGIN BLOCKED" &&
+                  net.LastLoginError.Contains("disabled") &&
+                  net.ChatLog.Exists(l => l.Contains("PLAYFAB LOGIN BLOCKED")) &&
+                  net.ChatLog.Exists(l => l.Contains("API FEATURES")) &&
+                  netUi.roomStatusText.text.Contains("LOGIN BLOCKED") && netUi.roomStatusText.text.Contains("API FEATURES"),
+                "login failure surfaces LOGIN BLOCKED + API FEATURES hint in chat and ROOM status");
+            net.ClearLoginState();
+            Check(!net.LoginBlockedByPlayerCreation && net.CloudStatus == "OFFLINE" && net.LastLoginError == "",
+                "ClearLoginState resets login error flags");
             if (oldCustom.Length > 0) PlayerPrefs.SetString(CassNetwork.CustomIdPrefKey, oldCustom); else PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
             if (oldPf.Length > 0) PlayerPrefs.SetString(CassNetwork.PlayFabIdPrefKey, oldPf); else PlayerPrefs.DeleteKey(CassNetwork.PlayFabIdPrefKey);
             PlayerPrefs.Save();
@@ -1258,6 +1284,8 @@ namespace CassPrototype.EditorTools
             {
                 Check(custom.customiseButton != null && custom.panel != null && custom.closeButton != null &&
                       custom.finishButton != null && custom.finishButtonLabel != null && custom.resetButton != null &&
+                      custom.resetButtonLabel != null && custom.selectedPartText != null &&
+                      custom.partButtons != null && custom.partButtonLabels != null &&
                       custom.redSlider != null && custom.greenSlider != null && custom.blueSlider != null &&
                       custom.redValueText != null && custom.greenValueText != null && custom.blueValueText != null &&
                       custom.colorPreview != null && custom.colorHexText != null && custom.statusText != null,
@@ -1411,6 +1439,165 @@ namespace CassPrototype.EditorTools
                       Mathf.Approximately(custom.greenSlider.value, 128f) && Mathf.Approximately(custom.blueSlider.value, 255f) &&
                       custom.colorHexText.text == "#4080FF",
                     "reload restores saved colour + metallic finish + sliders");
+
+                // ---- per-part customisation: select STEM, recolour + finish only the stem, persist ----
+                custom.ResetCustomisation();
+                Check(ScooterCustomise.PartIds.Length == 13 && custom.PartCount == 13 && custom.UnassignedRenderers == 0 &&
+                      custom.partButtons.Length == 14 && custom.partButtonLabels.Length == 14 &&
+                      custom.partButtonLabels[0].text == "ALL PARTS" && custom.partButtonLabels[1].text == "FRAME" &&
+                      custom.partButtonLabels[2].text == "STEM" && custom.partButtonLabels[13].text == "LOCK PIN",
+                    "customise lists ALL + 13 scooter parts parts=" + custom.PartCount);
+                bool renderersMapped = true;
+                int[] rendererPartIndex = new int[scooterRenderers.Length];
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    rendererPartIndex[i] = custom.PartIndexForRenderer(scooterRenderers[i]);
+                    if (rendererPartIndex[i] < 0 || rendererPartIndex[i] >= custom.PartCount) renderersMapped = false;
+                }
+                Check(renderersMapped, "every scooter renderer belongs to a customise part");
+                int stemIdx = -1;
+                for (int i = 0; i < ScooterCustomise.PartIds.Length; i++) if (ScooterCustomise.PartIds[i] == "stem") stemIdx = i;
+                int stemRenderers = 0;
+                for (int i = 0; i < scooterRenderers.Length; i++) if (rendererPartIndex[i] == stemIdx) stemRenderers++;
+                Check(stemIdx >= 0 && stemRenderers == 4, "STEM part maps the 4 stem / steering / hinge renderers=" + stemRenderers);
+                custom.partButtons[stemIdx + 1].onClick.Invoke();
+                Check(custom.SelectedPart == stemIdx && custom.selectedPartText.text == "EDITING: STEM" &&
+                      custom.resetButtonLabel.text == "RESET PART",
+                    "STEM button selects only the stem part label=" + custom.selectedPartText.text);
+                custom.redSlider.value = 255f;
+                custom.greenSlider.value = 0f;
+                custom.blueSlider.value = 0f;
+                bool stemRed = true, othersUntouched = true;
+                int stemMatCount = 0;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    bool isStem = rendererPartIndex[i] == stemIdx;
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (isStem)
+                        {
+                            stemMatCount++;
+                            if (Mathf.Abs(c.r - 1f) > 0.01f || c.g > 0.01f || c.b > 0.01f) stemRed = false;
+                        }
+                        else
+                        {
+                            Color o = originalColors[i];
+                            if (Mathf.Abs(c.r - o.r) > 0.01f || Mathf.Abs(c.g - o.g) > 0.01f || Mathf.Abs(c.b - o.b) > 0.01f) othersUntouched = false;
+                        }
+                    }
+                }
+                Check(stemRed && othersUntouched && stemMatCount >= 4,
+                    "STEM recolour only changes stem materials matCount=" + stemMatCount);
+                Check(PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 1 &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "custom"), 0) == 1 &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("stem", "r"), 0f) - 1f) < 0.001f &&
+                      PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("stem", "g"), -1f) < 0.001f &&
+                      PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("stem", "b"), -1f) < 0.001f &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("frame", "on"), 0) == 0,
+                    "per-part STEM override saved without touching other parts");
+                Check(custom.statusText.text.Contains("STEM - 4 PARTS") && custom.statusText.text.Contains("#FF0000") &&
+                      custom.colorHexText.text == "#FF0000",
+                    "panel reports selected part + colour='" + custom.statusText.text.Replace("\n", " / ") + "'");
+                custom.finishButton.onClick.Invoke();
+                bool stemMetal = true, othersPlain = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    bool isStem = rendererPartIndex[i] == stemIdx;
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_Metallic")) continue;
+                        float met = m.GetFloat("_Metallic");
+                        if (isStem) { if (met < 0.9f) stemMetal = false; }
+                        else if (Mathf.Abs(met - originalMetallic[i]) > 0.001f) othersPlain = false;
+                    }
+                }
+                Check(custom.MetallicMode && stemMetal && othersPlain && custom.finishButtonLabel.text == "FINISH: METALLIC",
+                    "METALLIC on STEM raises only the stem finish, other parts keep original finish");
+                Check(PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "metallic"), 0) == 1,
+                    "per-part metallic finish saved to PlayerPrefs");
+                custom.LoadSavedState();
+                Material stemMat = null;
+                for (int i = 0; i < scooterRenderers.Length && stemMat == null; i++)
+                    if (rendererPartIndex[i] == stemIdx) stemMat = scooterRenderers[i].sharedMaterial;
+                Check(custom.SelectedPart == stemIdx && stemMat != null && stemMat.GetFloat("_Metallic") >= 0.9f &&
+                      Mathf.Abs(stemMat.GetColor("_BaseColor").r - 1f) < 0.01f && stemMat.GetColor("_BaseColor").g < 0.01f &&
+                      custom.finishButtonLabel.text == "FINISH: METALLIC" && custom.colorHexText.text == "#FF0000",
+                    "reload restores per-part STEM colour + finish + sliders");
+                custom.resetButton.onClick.Invoke();
+                bool stemRestored = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    if (rendererPartIndex[i] != stemIdx) continue;
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        Color o = originalColors[i];
+                        if (Mathf.Abs(c.r - o.r) > 0.01f || Mathf.Abs(c.g - o.g) > 0.01f || Mathf.Abs(c.b - o.b) > 0.01f) stemRestored = false;
+                        if (m.HasProperty("_Metallic") && Mathf.Abs(m.GetFloat("_Metallic") - originalMetallic[i]) > 0.001f) stemRestored = false;
+                    }
+                }
+                Check(stemRestored && PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 0,
+                    "RESET PART restores only the stem and clears its override save");
+
+                // ALL PARTS base + per-part override stacking, and ALL edit clears part overrides.
+                custom.partButtons[0].onClick.Invoke();
+                custom.redSlider.value = 0f;
+                custom.greenSlider.value = 255f;
+                custom.blueSlider.value = 0f;
+                bool allGreen = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (c.r > 0.01f || Mathf.Abs(c.g - 1f) > 0.01f || c.b > 0.01f) allGreen = false;
+                    }
+                Check(custom.SelectedPart == -1 && allGreen && custom.selectedPartText.text == "EDITING: ALL PARTS" &&
+                      custom.resetButtonLabel.text == "RESET ALL",
+                    "ALL PARTS selection recolours every part green");
+                custom.partButtons[stemIdx + 1].onClick.Invoke();
+                custom.redSlider.value = 255f;
+                custom.greenSlider.value = 0f;
+                custom.blueSlider.value = 0f;
+                bool stemRedAgain = true, restGreen = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    bool isStem = rendererPartIndex[i] == stemIdx;
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (isStem)
+                        {
+                            if (Mathf.Abs(c.r - 1f) > 0.01f || c.g > 0.01f || c.b > 0.01f) stemRedAgain = false;
+                        }
+                        else if (c.r > 0.01f || Mathf.Abs(c.g - 1f) > 0.01f || c.b > 0.01f) restGreen = false;
+                    }
+                }
+                Check(stemRedAgain && restGreen, "per-part STEM override stacks on the ALL PARTS base");
+                custom.partButtons[0].onClick.Invoke();
+                custom.redSlider.value = 0f;
+                custom.greenSlider.value = 0f;
+                custom.blueSlider.value = 255f;
+                bool allBlue = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (c.r > 0.01f || c.g > 0.01f || Mathf.Abs(c.b - 1f) > 0.01f) allBlue = false;
+                    }
+                Check(allBlue && PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 0 &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "custom"), 0) == 0,
+                    "editing ALL PARTS clears per-part overrides and applies blue to every part");
+                custom.ResetCustomisation();
+                Check(!custom.Customised && !custom.MetallicMode && custom.SelectedPart == -1 &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 0 &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PrefCustomised, 0) == 0,
+                    "RESET ALL clears global colour, finish and every part override");
                 custom.resetButton.onClick.Invoke();
                 Check(CassNetworkUI.CloseModalOnEscape(), "ESC closes CUSTOMISE panel");
                 Check(!custom.PanelOpen && !ScooterCustomise.AnyModalOpen && !CassNetworkUI.BlocksGameplay,

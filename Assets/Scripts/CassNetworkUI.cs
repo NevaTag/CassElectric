@@ -267,7 +267,14 @@ namespace CassPrototype
                 voiceButtonLabel.text = network.VoiceMuted ? "VOICE: MUTED" : "VOICE: ON";
 
             if (roomStatusText != null)
-                roomStatusText.text = network.Status;
+            {
+                string statusText = network.Status;
+                if (!string.IsNullOrEmpty(network.CloudStatus) && network.CloudStatus != "OFFLINE")
+                    statusText += "\nCLOUD: " + network.CloudStatus;
+                if (network.LoginBlockedByPlayerCreation)
+                    statusText += " - ENABLE ANONYMOUS LOGIN IN PLAYFAB > SETTINGS > API FEATURES";
+                roomStatusText.text = statusText;
+            }
 
             if (roomCodeText != null)
                 roomCodeText.text = "ROOM CODE: " + (network.InRoom ? network.RoomCode : "—");

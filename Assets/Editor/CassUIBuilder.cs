@@ -268,17 +268,18 @@ namespace CassPrototype.EditorTools
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -216f), new Vector2(296f, 62f), out label, true);
             leaveBtn.interactable = false;
 
-            Text roomStatus = NewText("ROOM_STATUS", roomBox.transform, "OFFLINE", 22, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
-            Place(roomStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -294f), new Vector2(892f, 32f));
+            Text roomStatus = NewText("ROOM_STATUS", roomBox.transform, "OFFLINE", 22, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.UpperLeft, font);
+            Place(roomStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -294f), new Vector2(892f, 64f));
+            roomStatus.lineSpacing = 1.1f;
 
             Text roomCode = NewText("ROOM_CODE", roomBox.transform, "ROOM CODE: —", 42, Color.white, TextAnchor.MiddleLeft, font);
-            Place(roomCode.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -334f), new Vector2(892f, 54f));
+            Place(roomCode.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -360f), new Vector2(892f, 54f));
 
             Text playersLabel = NewText("PLAYERS_LABEL", roomBox.transform, "PLAYERS", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
-            Place(playersLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -400f), new Vector2(400f, 26f));
+            Place(playersLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -424f), new Vector2(400f, 26f));
 
             Text playersText = NewText("ROOM_PLAYERS", roomBox.transform, "NOT IN A ROOM", 24, Color.white, TextAnchor.UpperLeft, font);
-            Place(playersText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -432f), new Vector2(892f, 170f));
+            Place(playersText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -456f), new Vector2(892f, 150f));
             playersText.lineSpacing = 1.15f;
 
             Text roomHint = NewText("ROOM_HINT", roomBox.transform, "CUSTOM ROOM JOINS OR CREATES THE EXACT NAME - SHARE THE CODE SO OTHERS CAN JOIN", 16,
@@ -335,7 +336,7 @@ namespace CassPrototype.EditorTools
             customiseDim.raycastTarget = true;
 
             Image customiseBox = NewImage("PANEL", customise, PanelBg);
-            Place(customiseBox.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(980f, 700f));
+            Place(customiseBox.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240f, 840f));
             customiseBox.raycastTarget = true;
 
             Text customiseTitle = NewText("TITLE", customiseBox.transform, "CUSTOMISE", 56, Color.white, TextAnchor.MiddleCenter, font);
@@ -345,46 +346,69 @@ namespace CassPrototype.EditorTools
                 new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
 
             Text customiseHint = NewText("CUSTOMISE_HINT", customiseBox.transform,
-                "RECOLOUR EVERY SCOOTER PART - ALBEDO = DEFAULT PAINT / METALLIC = REFLECTIVE METAL FINISH", 15,
+                "PICK A PART OR ALL PARTS - RECOLOUR + CHOOSE ALBEDO OR METALLIC FINISH - CHANGES SAVE AUTOMATICALLY", 15,
                 new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
-            Place(customiseHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -98f), new Vector2(892f, 24f));
+            Place(customiseHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -94f), new Vector2(1160f, 24f));
+
+            Text partsHeader = NewText("PARTS_HEADER", customiseBox.transform, "SCOOTER PART", 17,
+                new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleLeft, font);
+            Place(partsHeader.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -114f), new Vector2(360f, 22f));
+
+            int partButtonCount = ScooterCustomise.PartIds.Length + 1;
+            Button[] partButtons = new Button[partButtonCount];
+            Text[] partButtonLabels = new Text[partButtonCount];
+            for (int i = 0; i < partButtonCount; i++)
+            {
+                string partId = i == 0 ? "all" : ScooterCustomise.PartIds[i - 1];
+                string partName = i == 0 ? "ALL PARTS" : ScooterCustomise.PartNames[i - 1];
+                Text partLabel;
+                partButtons[i] = MakeButton("BTN_PART_" + partId.ToUpperInvariant(), customiseBox.transform, partName, font, 19,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -138f - i * 43f), new Vector2(360f, 37f),
+                    out partLabel, true);
+                partButtonLabels[i] = partLabel;
+            }
+
+            Text selectedPart = NewText("SELECTED_PART", customiseBox.transform, "EDITING: ALL PARTS", 30, Color.white,
+                TextAnchor.MiddleLeft, font);
+            Place(selectedPart.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(450f, -126f), new Vector2(740f, 42f));
 
             Text redLabel, redValue, greenLabel, greenValue, blueLabel, blueValue;
-            Slider redSlider = MakeSettingSlider("CUSTOM_RED", "RED", customiseBox.transform, 60f, -148f, 520f,
+            Slider redSlider = MakeSettingSlider("CUSTOM_RED", "RED", customiseBox.transform, 450f, -200f, 460f,
                 0f, 255f, true, 255f, font, out redLabel, out redValue);
-            Slider greenSlider = MakeSettingSlider("CUSTOM_GREEN", "GREEN", customiseBox.transform, 60f, -228f, 520f,
+            Slider greenSlider = MakeSettingSlider("CUSTOM_GREEN", "GREEN", customiseBox.transform, 450f, -285f, 460f,
                 0f, 255f, true, 255f, font, out greenLabel, out greenValue);
-            Slider blueSlider = MakeSettingSlider("CUSTOM_BLUE", "BLUE", customiseBox.transform, 60f, -308f, 520f,
+            Slider blueSlider = MakeSettingSlider("CUSTOM_BLUE", "BLUE", customiseBox.transform, 450f, -370f, 460f,
                 0f, 255f, true, 255f, font, out blueLabel, out blueValue);
 
-            Text previewLabel = NewText("PREVIEW_LABEL", customiseBox.transform, "COLOUR PREVIEW", 20,
+            Text previewLabel = NewText("PREVIEW_LABEL", customiseBox.transform, "COLOUR PREVIEW", 18,
                 new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
-            Place(previewLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -148f), new Vector2(300f, 26f));
+            Place(previewLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(950f, -200f), new Vector2(250f, 26f));
 
             Image previewBorder = NewImage("PREVIEW_BORDER", customiseBox.transform, new Color(0.16f, 0.16f, 0.20f, 1f));
-            Place(previewBorder.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -180f), new Vector2(300f, 144f));
+            Place(previewBorder.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(950f, -232f), new Vector2(250f, 130f));
             Image colorPreview = NewImage("COLOR_PREVIEW", previewBorder.transform, Color.white);
             Stretch(colorPreview.rectTransform, 4f, 4f, 4f, 4f);
 
-            Text colorHex = NewText("COLOR_HEX", customiseBox.transform, "#FFFFFF", 32, Color.white, TextAnchor.MiddleLeft, font);
-            Place(colorHex.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -336f), new Vector2(300f, 40f));
+            Text colorHex = NewText("COLOR_HEX", customiseBox.transform, "#FFFFFF", 30, Color.white, TextAnchor.MiddleLeft, font);
+            Place(colorHex.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(950f, -372f), new Vector2(250f, 40f));
 
             Text finishButtonLabel;
             Button finishBtn = MakeButton("BTN_CUSTOMISE_FINISH", customiseBox.transform, "FINISH: ALBEDO", font, 24,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(60f, -440f), new Vector2(380f, 64f), out finishButtonLabel, true);
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(450f, -470f), new Vector2(360f, 64f), out finishButtonLabel, true);
 
             Text finishHint = NewText("FINISH_HINT", customiseBox.transform,
                 "ALBEDO - DEFAULT PAINTED LOOK\nMETALLIC - REFLECTIVE METAL FINISH", 15,
                 new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
-            Place(finishHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(460f, -440f), new Vector2(460f, 64f));
+            Place(finishHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(830f, -470f), new Vector2(370f, 64f));
             finishHint.lineSpacing = 1.15f;
 
-            Button resetBtn = MakeButton("BTN_CUSTOMISE_RESET", customiseBox.transform, "RESET TO DEFAULT", font, 22,
-                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(60f, -548f), new Vector2(380f, 56f), out label, true);
+            Text resetLabel;
+            Button resetBtn = MakeButton("BTN_CUSTOMISE_RESET", customiseBox.transform, "RESET ALL", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(450f, -560f), new Vector2(360f, 56f), out resetLabel, true);
 
             Text customiseStatus = NewText("CUSTOMISE_STATUS", customiseBox.transform, "", 16,
-                new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
-            Place(customiseStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(460f, -548f), new Vector2(460f, 60f));
+                new Color(1f, 1f, 1f, 0.6f), TextAnchor.UpperLeft, font);
+            Place(customiseStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(450f, -640f), new Vector2(740f, 120f));
             customiseStatus.lineSpacing = 1.15f;
 
             ScooterCustomise customiseUi = canvas.gameObject.AddComponent<ScooterCustomise>();
@@ -395,6 +419,7 @@ namespace CassPrototype.EditorTools
             customiseUi.finishButton = finishBtn;
             customiseUi.finishButtonLabel = finishButtonLabel;
             customiseUi.resetButton = resetBtn;
+            customiseUi.resetButtonLabel = resetLabel;
             customiseUi.redSlider = redSlider;
             customiseUi.greenSlider = greenSlider;
             customiseUi.blueSlider = blueSlider;
@@ -404,6 +429,9 @@ namespace CassPrototype.EditorTools
             customiseUi.colorPreview = colorPreview;
             customiseUi.colorHexText = colorHex;
             customiseUi.statusText = customiseStatus;
+            customiseUi.selectedPartText = selectedPart;
+            customiseUi.partButtons = partButtons;
+            customiseUi.partButtonLabels = partButtonLabels;
 
             CassNetworkUI ui = canvas.gameObject.AddComponent<CassNetworkUI>();
             ui.roomButton = roomBtn;
