@@ -40,6 +40,18 @@ namespace CassPrototype
         public const float DEFAULT_HEIGHT_M = 1.45f;
         public const float HEIGHT_STEP_M = 0.05f;
 
+        // First-person FOV slider in degrees; 72 matches the scene camera.
+        public const float MIN_FOV = 60f;
+        public const float MAX_FOV = 120f;
+        public const float DEFAULT_FOV = 72f;
+
+        // Stretched-res slider: 0 keeps the display aspect, 100 narrows the
+        // projection down to 4:3 and lets the display stretch it back out.
+        public const float MIN_STRETCH = 0f;
+        public const float MAX_STRETCH = 100f;
+        public const float DEFAULT_STRETCH = 0f;
+        public const float STRETCH_MIN_ASPECT = 4f / 3f;
+
         public const float DEFAULT_MASTER_VOLUME = 0.80f;
         public const float DEFAULT_AMBIENCE_VOLUME = 0.60f;
         public const float DEFAULT_SCOOTER_VOLUME = 0.70f;
@@ -81,6 +93,8 @@ namespace CassPrototype
         public const int DRIVE_VERSION = 2;
         public const string KEY_POLICE = "cass.police";
         public const string KEY_HEIGHT = "cass.height";
+        public const string KEY_FOV = "cass.fov";
+        public const string KEY_STRETCH = "cass.stretch";
         public const string KEY_MASTER = "cass.vol.master";
         public const string KEY_AMBIENCE = "cass.vol.ambience";
         public const string KEY_SCOOTER = "cass.vol.scooter";
@@ -96,6 +110,8 @@ namespace CassPrototype
         static float s_Braking = DEFAULT_DRIVE;
         static PoliceMode s_PoliceMode = PoliceMode.EASY;
         static float s_PlayerHeight = DEFAULT_HEIGHT_M;
+        static float s_FieldOfView = DEFAULT_FOV;
+        static float s_StretchRes = DEFAULT_STRETCH;
         static float s_MasterVolume = DEFAULT_MASTER_VOLUME;
         static float s_AmbienceVolume = DEFAULT_AMBIENCE_VOLUME;
         static float s_ScooterVolume = DEFAULT_SCOOTER_VOLUME;
@@ -210,6 +226,49 @@ namespace CassPrototype
 
         public static float PlayerHeightScale => PlayerHeight / DEFAULT_HEIGHT_M;
 
+        // First-person camera FOV in whole degrees, clamped to 60 - 120.
+        public static float FieldOfView
+        {
+            get { EnsureLoaded(); return s_FieldOfView; }
+            set
+            {
+                EnsureLoaded();
+                float clamped = Mathf.Clamp(Mathf.Round(value), MIN_FOV, MAX_FOV);
+                if (Mathf.Approximately(s_FieldOfView, clamped)) return;
+                s_FieldOfView = clamped;
+                PlayerPrefs.SetFloat(KEY_FOV, clamped);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        // Stretch-res strength in whole percent, clamped to 0 - 100.
+        public static float StretchRes
+        {
+            get { EnsureLoaded(); return s_StretchRes; }
+            set
+            {
+                EnsureLoaded();
+                float clamped = Mathf.Clamp(Mathf.Round(value), MIN_STRETCH, MAX_STRETCH);
+                if (Mathf.Approximately(s_StretchRes, clamped)) return;
+                s_StretchRes = clamped;
+                PlayerPrefs.SetFloat(KEY_STRETCH, clamped);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        // Target camera aspect for the current display aspect and stretch percent.
+        // Never widens the view: widescreen narrows toward 4:3 at full stretch,
+        // and displays narrower than 4:3 stay at their native aspect.
+        public static float AspectForStretch(float nativeAspect, float stretchPercent)
+        {
+            if (nativeAspect <= 0f) return nativeAspect;
+            float t = Mathf.Clamp01(stretchPercent / MAX_STRETCH);
+            float target = Mathf.Lerp(nativeAspect, STRETCH_MIN_ASPECT, t);
+            return target < nativeAspect ? target : nativeAspect;
+        }
+
         // 0..1 volume levels; UI shows them as 0..100%.
         public static float MasterVolume
         {
@@ -302,6 +361,8 @@ namespace CassPrototype
             }
             s_PoliceMode = (PoliceMode)Mathf.Clamp(PlayerPrefs.GetInt(KEY_POLICE, (int)PoliceMode.EASY), 0, (int)PoliceMode.HARD);
             s_PlayerHeight = Mathf.Clamp(PlayerPrefs.GetFloat(KEY_HEIGHT, DEFAULT_HEIGHT_M), MIN_HEIGHT_M, MAX_HEIGHT_M);
+            s_FieldOfView = Mathf.Clamp(Mathf.Round(PlayerPrefs.GetFloat(KEY_FOV, DEFAULT_FOV)), MIN_FOV, MAX_FOV);
+            s_StretchRes = Mathf.Clamp(Mathf.Round(PlayerPrefs.GetFloat(KEY_STRETCH, DEFAULT_STRETCH)), MIN_STRETCH, MAX_STRETCH);
             s_MasterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KEY_MASTER, DEFAULT_MASTER_VOLUME));
             s_AmbienceVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KEY_AMBIENCE, DEFAULT_AMBIENCE_VOLUME));
             s_ScooterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KEY_SCOOTER, DEFAULT_SCOOTER_VOLUME));
@@ -317,6 +378,8 @@ namespace CassPrototype
             BrakingSetting = DEFAULT_DRIVE;
             PoliceMode = PoliceMode.EASY;
             PlayerHeight = DEFAULT_HEIGHT_M;
+            FieldOfView = DEFAULT_FOV;
+            StretchRes = DEFAULT_STRETCH;
             MasterVolume = DEFAULT_MASTER_VOLUME;
             AmbienceVolume = DEFAULT_AMBIENCE_VOLUME;
             ScooterVolume = DEFAULT_SCOOTER_VOLUME;

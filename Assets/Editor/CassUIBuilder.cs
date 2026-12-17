@@ -7,7 +7,8 @@ using UnityEngine.UI;
 namespace CassPrototype.EditorTools
 {
     // Builds every canvas: game HUD (speedometer + cash/level/XP + controls hint),
-    // ESC pause menu with SETTINGS / CONTROLS / QUIT tabs, and the loading screen.
+    // ESC pause menu with SETTINGS / CONTROLS / QUIT tabs (theme, drive, camera
+    // FOV + stretch res, volumes), and the loading screen.
     // All texts use the Gorilla Tag font. Everything is real scene objects so it can
     // be edited by hand in the Scene view.
     public static class CassUIBuilder
@@ -735,7 +736,7 @@ namespace CassPrototype.EditorTools
             // --- SETTINGS PANEL ---
             // Wide 1248 x 614 content area under the tabs, laid out in three 384 px columns:
             //   top row - theme (DAY / WINTER / NIGHT) across the full width
-            //   left    - drive: max speed, acceleration, braking
+            //   left    - drive: max speed, acceleration, braking, then FOV + stretch res
             //   mid     - rider height + police difficulty (OFF / EASY / MEDIUM / HARD)
             //   right   - sound volumes (MASTER / AMBIENCE / SCOOTER / SOUND FX)
             RectTransform settings = NewRect("SETTINGS_PANEL", panel.transform);
@@ -779,6 +780,21 @@ namespace CassPrototype.EditorTools
             Text driveHint = NewText("DRIVE_HINT", settings, "40 = DEFAULT   70 = STOCK FEEL   10 = SLOWEST", 15,
                 new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
             Place(driveHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colLeft, -372f), new Vector2(colWidth, 24f));
+
+            // Left column bottom: first-person FOV (60 - 120 deg) + stretched res.
+            Slider fieldOfViewSlider = MakeSettingSlider("FOV_SLIDER", "FIELD OF VIEW", settings, colLeft, -414f, colWidth,
+                GameSettings.MIN_FOV, GameSettings.MAX_FOV, true, GameSettings.FieldOfView, font,
+                out Text fovLabel, out Text fovValue);
+            fovValue.text = Mathf.RoundToInt(GameSettings.FieldOfView).ToString();
+
+            Slider stretchSlider = MakeSettingSlider("STRETCH_SLIDER", "STRETCH RES", settings, colLeft, -498f, colWidth,
+                GameSettings.MIN_STRETCH, GameSettings.MAX_STRETCH, true, GameSettings.StretchRes, font,
+                out Text stretchLabel, out Text stretchValue);
+            stretchValue.text = GameSettings.StretchRes <= 0.5f ? "OFF" : Mathf.RoundToInt(GameSettings.StretchRes) + "%";
+
+            Text viewHint = NewText("VIEW_HINT", settings, "FOV 60 - 120   -   STRETCH 0 = NATIVE, 100 = 4:3", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(viewHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colLeft, -572f), new Vector2(colWidth, 24f));
 
             // Middle column: rider height, then police difficulty.
             Slider heightSlider = MakeSettingSlider("HEIGHT_SLIDER", "PLAYER HEIGHT", settings, colMid, -118f, colWidth,
@@ -967,6 +983,10 @@ namespace CassPrototype.EditorTools
             pause.policeModeText = policeModeValue;
             pause.heightSlider = heightSlider;
             pause.heightValueText = heightValue;
+            pause.fieldOfViewSlider = fieldOfViewSlider;
+            pause.fieldOfViewValueText = fovValue;
+            pause.stretchSlider = stretchSlider;
+            pause.stretchValueText = stretchValue;
             pause.masterSlider = masterSlider;
             pause.masterValueText = masterValue;
             pause.ambienceSlider = ambienceSlider;

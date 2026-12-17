@@ -5,8 +5,9 @@ using UnityEngine.UI;
 namespace CassPrototype
 {
     // ESC pause menu with SETTINGS / CONTROLS / QUIT tabs.
-    // SETTINGS: theme (DAY / WINTER / NIGHT), max speed (70 - 200 KM/H),
-    // player height (1.00 - 2.20 M) and sound volumes (MASTER / AMBIENCE / SCOOTER / SOUND FX).
+    // SETTINGS: theme (DAY / WINTER / NIGHT), max speed (10 - 200 KM/H),
+    // player height (1.00 - 2.20 M), first-person FOV (60 - 120 deg),
+    // stretch res (0 - 100%) and sound volumes (MASTER / AMBIENCE / SCOOTER / SOUND FX).
     public class PauseMenu : MonoBehaviour
     {
         public static bool IsPaused { get; private set; }
@@ -54,6 +55,12 @@ namespace CassPrototype
         [Header("SETTINGS: PLAYER HEIGHT")]
         public Slider heightSlider;
         public Text heightValueText;
+
+        [Header("SETTINGS: VIEW")]
+        public Slider fieldOfViewSlider;
+        public Text fieldOfViewValueText;
+        public Slider stretchSlider;
+        public Text stretchValueText;
 
         [Header("SETTINGS: SOUND")]
         public Slider masterSlider;
@@ -130,6 +137,24 @@ namespace CassPrototype
                 heightSlider.wholeNumbers = false;
                 heightSlider.SetValueWithoutNotify(GameSettings.PlayerHeight);
                 heightSlider.onValueChanged.AddListener(OnHeightSlider);
+            }
+
+            if (fieldOfViewSlider != null)
+            {
+                fieldOfViewSlider.minValue = GameSettings.MIN_FOV;
+                fieldOfViewSlider.maxValue = GameSettings.MAX_FOV;
+                fieldOfViewSlider.wholeNumbers = true;
+                fieldOfViewSlider.SetValueWithoutNotify(GameSettings.FieldOfView);
+                fieldOfViewSlider.onValueChanged.AddListener(OnFieldOfViewSlider);
+            }
+
+            if (stretchSlider != null)
+            {
+                stretchSlider.minValue = GameSettings.MIN_STRETCH;
+                stretchSlider.maxValue = GameSettings.MAX_STRETCH;
+                stretchSlider.wholeNumbers = true;
+                stretchSlider.SetValueWithoutNotify(GameSettings.StretchRes);
+                stretchSlider.onValueChanged.AddListener(OnStretchSlider);
             }
 
             SetupVolumeSlider(masterSlider, GameSettings.MasterVolume, OnMasterSlider);
@@ -243,6 +268,18 @@ namespace CassPrototype
             RefreshHeightLabel();
         }
 
+        void OnFieldOfViewSlider(float value)
+        {
+            GameSettings.FieldOfView = Mathf.Round(value);
+            RefreshViewLabels();
+        }
+
+        void OnStretchSlider(float value)
+        {
+            GameSettings.StretchRes = Mathf.Round(value);
+            RefreshViewLabels();
+        }
+
         void OnMasterSlider(float value) { GameSettings.MasterVolume = value / 100f; RefreshVolumeLabels(); }
         void OnAmbienceSlider(float value) { GameSettings.AmbienceVolume = value / 100f; RefreshVolumeLabels(); }
         void OnScooterSlider(float value) { GameSettings.ScooterVolume = value / 100f; RefreshVolumeLabels(); }
@@ -255,6 +292,7 @@ namespace CassPrototype
             RefreshDriveLabels();
             RefreshPoliceButtons();
             RefreshHeightLabel();
+            RefreshViewLabels();
             RefreshVolumeLabels();
             RefreshUpdateLog();
             RefreshGuiButtons();
@@ -282,6 +320,8 @@ namespace CassPrototype
             if (accelSlider != null) accelSlider.SetValueWithoutNotify(Mathf.Round(GameSettings.AccelerationSetting));
             if (brakeSlider != null) brakeSlider.SetValueWithoutNotify(Mathf.Round(GameSettings.BrakingSetting));
             if (heightSlider != null) heightSlider.SetValueWithoutNotify(GameSettings.PlayerHeight);
+            if (fieldOfViewSlider != null) fieldOfViewSlider.SetValueWithoutNotify(GameSettings.FieldOfView);
+            if (stretchSlider != null) stretchSlider.SetValueWithoutNotify(GameSettings.StretchRes);
             if (masterSlider != null) masterSlider.SetValueWithoutNotify(Mathf.Round(GameSettings.MasterVolume * 100f));
             if (ambienceSlider != null) ambienceSlider.SetValueWithoutNotify(Mathf.Round(GameSettings.AmbienceVolume * 100f));
             if (scooterSlider != null) scooterSlider.SetValueWithoutNotify(Mathf.Round(GameSettings.ScooterVolume * 100f));
@@ -314,6 +354,17 @@ namespace CassPrototype
         {
             if (heightValueText != null)
                 heightValueText.text = GameSettings.PlayerHeight.ToString("0.00") + " M";
+        }
+
+        void RefreshViewLabels()
+        {
+            if (fieldOfViewValueText != null)
+                fieldOfViewValueText.text = Mathf.RoundToInt(GameSettings.FieldOfView).ToString();
+            if (stretchValueText != null)
+            {
+                int stretch = Mathf.RoundToInt(GameSettings.StretchRes);
+                stretchValueText.text = stretch <= 0 ? "OFF" : stretch + "%";
+            }
         }
 
         void RefreshVolumeLabels()

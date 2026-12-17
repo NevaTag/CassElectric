@@ -59,16 +59,24 @@ namespace CassPrototype
         float appliedHeight = -1f;
         bool vHeld;
         bool altHeld;
+        float baseCameraFov = 72f;
+        bool aspectOverridden;
 
         void Awake()
         {
             cc = GetComponent<CharacterController>();
             yaw = transform.eulerAngles.y;
+            if (cameraTransform != null)
+            {
+                Camera cam = cameraTransform.GetComponent<Camera>();
+                if (cam != null) baseCameraFov = cam.fieldOfView;
+            }
         }
 
         void Start()
         {
             ApplyHeight();
+            ApplyCameraLens();
             LockCursor(true);
         }
 
@@ -103,6 +111,7 @@ namespace CassPrototype
         void Update()
         {
             ApplyHeight();
+            ApplyCameraLens();
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
@@ -231,6 +240,7 @@ namespace CassPrototype
             {
                 cameraTransform.localPosition = fpPos;
                 ThirdPersonResolvedDistance = 0f;
+                ApplyCameraLens();
                 return;
             }
 
@@ -246,6 +256,33 @@ namespace CassPrototype
 
             ThirdPersonResolvedDistance = resolved;
             cameraTransform.localPosition = Vector3.Lerp(fpPos, tpPos, ThirdPersonBlend);
+            ApplyCameraLens();
+        }
+
+        // Applies the saved FOV and stretch-res settings to the camera. Runs even
+        // while paused (Update's dt == 0 path) so slider drags show live behind
+        // the menu. First person uses the FOV slider; third person keeps the
+        // scene's stock lens. Stretch overrides Camera.aspect only below native.
+        void ApplyCameraLens()
+        {
+            if (cameraTransform == null) return;
+            Camera cam = cameraTransform.GetComponent<Camera>();
+            if (cam == null) return;
+
+            cam.fieldOfView = Mathf.Lerp(GameSettings.FieldOfView, baseCameraFov, ThirdPersonBlend);
+
+            float nativeAspect = Screen.width / (float)Mathf.Max(1, Screen.height);
+            float targetAspect = GameSettings.AspectForStretch(nativeAspect, GameSettings.StretchRes);
+            if (GameSettings.StretchRes > 0.5f && targetAspect < nativeAspect - 0.0005f)
+            {
+                cam.aspect = targetAspect;
+                aspectOverridden = true;
+            }
+            else if (aspectOverridden)
+            {
+                cam.ResetAspect();
+                aspectOverridden = false;
+            }
         }
 
         // Walks the segment pivot -> desired camera position in world space and pulls

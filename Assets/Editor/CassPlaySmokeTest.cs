@@ -186,6 +186,8 @@ namespace CassPrototype.EditorTools
             GameSettings.PoliceMode = PoliceMode.OFF;
             GameSettings.Theme = TimeTheme.DAY;
             GameSettings.PlayerHeight = GameSettings.DEFAULT_HEIGHT_M;
+            GameSettings.FieldOfView = GameSettings.DEFAULT_FOV;
+            GameSettings.StretchRes = GameSettings.DEFAULT_STRETCH;
             GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
             GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
@@ -832,6 +834,66 @@ namespace CassPrototype.EditorTools
             pause.RefreshAll();
             Check(pause.heightValueText.text == "1.45 M" && pause.masterValueText.text == "80%", "RefreshAll syncs labels=" + pause.heightValueText.text + " " + pause.masterValueText.text);
 
+            // ---- first-person FOV slider 60 - 120 deg ----
+            Camera viewCam = pc.cameraTransform.GetComponent<Camera>();
+            Check(pause.fieldOfViewSlider != null && pause.fieldOfViewValueText != null &&
+                  Mathf.Approximately(pause.fieldOfViewSlider.minValue, 60f) && Mathf.Approximately(pause.fieldOfViewSlider.maxValue, 120f) &&
+                  pause.fieldOfViewSlider.wholeNumbers,
+                "pause FOV slider wired range=" + (pause.fieldOfViewSlider != null ? pause.fieldOfViewSlider.minValue + "-" + pause.fieldOfViewSlider.maxValue : "missing"));
+            pause.fieldOfViewSlider.value = 110f;
+            Step(1, new KeyboardState());
+            Check(Mathf.Approximately(GameSettings.FieldOfView, 110f) && pause.fieldOfViewValueText.text == "110" &&
+                  Mathf.Abs(PlayerPrefs.GetFloat(GameSettings.KEY_FOV, -1f) - 110f) < 0.01f &&
+                  Mathf.Abs(viewCam.fieldOfView - 110f) < 0.05f,
+                "FOV slider 110 updates setting + label + first-person camera fov=" + viewCam.fieldOfView.ToString("0.0"));
+            pause.fieldOfViewSlider.value = 150f;
+            Check(Mathf.Approximately(GameSettings.FieldOfView, 120f) && pause.fieldOfViewValueText.text == "120", "FOV slider clamps at 120");
+            pause.fieldOfViewSlider.value = 10f;
+            Check(Mathf.Approximately(GameSettings.FieldOfView, 60f) && pause.fieldOfViewValueText.text == "60", "FOV slider clamps at 60");
+            pause.fieldOfViewSlider.value = 110f;
+            Step(1, new KeyboardState());
+            Step(1, new KeyboardState(Key.V));
+            Step(30, new KeyboardState());
+            Check(pc.ThirdPerson && pc.ThirdPersonBlend > 0.9f && Mathf.Abs(viewCam.fieldOfView - 72f) < 0.1f,
+                "third person keeps stock 72 fov while first-person slider is 110 fov=" + viewCam.fieldOfView.ToString("0.0"));
+            Step(1, new KeyboardState(Key.V));
+            Step(30, new KeyboardState());
+            Check(!pc.ThirdPerson && pc.ThirdPersonBlend <= 0f && Mathf.Abs(viewCam.fieldOfView - 110f) < 0.05f,
+                "back in first person restores slider fov=" + viewCam.fieldOfView.ToString("0.0"));
+            pause.fieldOfViewSlider.value = 72f;
+            Step(1, new KeyboardState());
+            Check(Mathf.Abs(viewCam.fieldOfView - 72f) < 0.05f, "FOV slider 72 restores stock camera fov=" + viewCam.fieldOfView.ToString("0.0"));
+
+            // ---- stretched-res slider 0 - 100 ----
+            Check(pause.stretchSlider != null && pause.stretchValueText != null &&
+                  Mathf.Approximately(pause.stretchSlider.minValue, 0f) && Mathf.Approximately(pause.stretchSlider.maxValue, 100f) &&
+                  pause.stretchSlider.wholeNumbers,
+                "pause stretch res slider wired range=" + (pause.stretchSlider != null ? pause.stretchSlider.minValue + "-" + pause.stretchSlider.maxValue : "missing"));
+            Check(Mathf.Approximately(GameSettings.AspectForStretch(16f / 9f, 0f), 16f / 9f) &&
+                  Mathf.Abs(GameSettings.AspectForStretch(16f / 9f, 100f) - 4f / 3f) < 0.001f &&
+                  Mathf.Abs(GameSettings.AspectForStretch(16f / 9f, 50f) - (16f / 9f + 4f / 3f) * 0.5f) < 0.001f &&
+                  Mathf.Abs(GameSettings.AspectForStretch(5f / 4f, 100f) - 5f / 4f) < 0.001f,
+                "stretch math: native at 0, 4:3 at 100 on 16:9, never widens 5:4");
+            float nativeAspectNow = Screen.width / (float)Mathf.Max(1, Screen.height);
+            float expectedAspectFull = GameSettings.AspectForStretch(nativeAspectNow, 100f);
+            pause.stretchSlider.value = 100f;
+            Step(1, new KeyboardState());
+            Check(Mathf.Approximately(GameSettings.StretchRes, 100f) && pause.stretchValueText.text == "100%" &&
+                  Mathf.Abs(PlayerPrefs.GetFloat(GameSettings.KEY_STRETCH, -1f) - 100f) < 0.01f &&
+                  Mathf.Abs(viewCam.aspect - expectedAspectFull) < 0.02f,
+                "stretch slider 100 sets camera aspect=" + viewCam.aspect.ToString("0.000") + " native=" + nativeAspectNow.ToString("0.000") + " expected=" + expectedAspectFull.ToString("0.000"));
+            pause.stretchSlider.value = 50f;
+            Step(1, new KeyboardState());
+            float expectedAspectHalf = GameSettings.AspectForStretch(nativeAspectNow, 50f);
+            Check(Mathf.Approximately(GameSettings.StretchRes, 50f) && pause.stretchValueText.text == "50%" &&
+                  Mathf.Abs(viewCam.aspect - expectedAspectHalf) < 0.02f,
+                "stretch slider 50 sets camera aspect=" + viewCam.aspect.ToString("0.000") + " expected=" + expectedAspectHalf.ToString("0.000"));
+            pause.stretchSlider.value = 0f;
+            Step(1, new KeyboardState());
+            Check(Mathf.Approximately(GameSettings.StretchRes, 0f) && pause.stretchValueText.text == "OFF" &&
+                  Mathf.Abs(viewCam.aspect - nativeAspectNow) < 0.02f,
+                "stretch slider 0 restores native camera aspect=" + viewCam.aspect.ToString("0.000") + " native=" + nativeAspectNow.ToString("0.000"));
+
             // ---- pause sidebar: CREDITS + hidable UPDATE LOG beside the main panel ----
             Transform sidebarT = pause.menuRoot != null ? pause.menuRoot.transform.Find("PAUSE_SIDEBAR") : null;
             RectTransform sidebarRt = sidebarT as RectTransform;
@@ -1016,6 +1078,8 @@ namespace CassPrototype.EditorTools
             GameSettings.BrakingSetting = 30f;
             GameSettings.PoliceMode = PoliceMode.HARD;
             GameSettings.PlayerHeight = 1.70f;
+            GameSettings.FieldOfView = 105f;
+            GameSettings.StretchRes = 60f;
             GameSettings.MasterVolume = 0.65f;
             GameSettings.AmbienceVolume = 0.45f;
             GameSettings.ScooterVolume = 0.55f;
@@ -1028,6 +1092,8 @@ namespace CassPrototype.EditorTools
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_BRAKE, -1f), 30f) &&
                   PlayerPrefs.GetInt(GameSettings.KEY_POLICE, -1) == (int)PoliceMode.HARD &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_HEIGHT, -1f), 1.70f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_FOV, -1f), 105f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_STRETCH, -1f), 60f) &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_MASTER, -1f), 0.65f) &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_AMBIENCE, -1f), 0.45f) &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SCOOTER, -1f), 0.55f) &&
@@ -1042,6 +1108,8 @@ namespace CassPrototype.EditorTools
             clobberStatic("s_Braking", 40f);
             clobberStatic("s_PoliceMode", PoliceMode.OFF);
             clobberStatic("s_PlayerHeight", 1.45f);
+            clobberStatic("s_FieldOfView", 72f);
+            clobberStatic("s_StretchRes", 0f);
             clobberStatic("s_MasterVolume", 0.80f);
             clobberStatic("s_AmbienceVolume", 0.60f);
             clobberStatic("s_ScooterVolume", 0.70f);
@@ -1052,16 +1120,19 @@ namespace CassPrototype.EditorTools
             Check(GameSettings.Theme == TimeTheme.NIGHT && Mathf.Approximately(GameSettings.MaxSpeedKmh, 120f) &&
                   Mathf.Approximately(GameSettings.AccelerationSetting, 55f) && Mathf.Approximately(GameSettings.BrakingSetting, 30f) &&
                   GameSettings.PoliceMode == PoliceMode.HARD && Mathf.Approximately(GameSettings.PlayerHeight, 1.70f) &&
+                  Mathf.Approximately(GameSettings.FieldOfView, 105f) && Mathf.Approximately(GameSettings.StretchRes, 60f) &&
                   Mathf.Approximately(GameSettings.MasterVolume, 0.65f) && Mathf.Approximately(GameSettings.AmbienceVolume, 0.45f) &&
                   Mathf.Approximately(GameSettings.ScooterVolume, 0.55f) && Mathf.Approximately(GameSettings.SfxVolume, 0.75f) &&
                   !GameSettings.UpdateLogVisible,
                 "ReloadFromStorage restores every saved player setting");
             Check(pause.policeModeText.text == "HARD" && pause.heightValueText.text == "1.70 M" &&
+                  pause.fieldOfViewValueText.text == "105" && pause.stretchValueText.text == "60%" &&
                   pause.masterValueText.text == "65%" && pause.ambienceValueText.text == "45%" &&
                   pause.scooterValueText.text == "55%" && pause.sfxValueText.text == "75%" &&
                   !pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "SHOW" &&
                   Mathf.Approximately(pause.speedSlider.value, 120f) && Mathf.Approximately(pause.accelSlider.value, 55f) &&
                   Mathf.Approximately(pause.brakeSlider.value, 30f) && Mathf.Approximately(pause.heightSlider.value, 1.70f) &&
+                  Mathf.Approximately(pause.fieldOfViewSlider.value, 105f) && Mathf.Approximately(pause.stretchSlider.value, 60f) &&
                   Mathf.Approximately(pause.masterSlider.value, 65f),
                 "pause UI labels + sliders reflect settings restored from storage");
             // Restore the deterministic baseline for the rest of the run.
@@ -1071,6 +1142,8 @@ namespace CassPrototype.EditorTools
             GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
             GameSettings.PoliceMode = PoliceMode.OFF;
             GameSettings.PlayerHeight = GameSettings.DEFAULT_HEIGHT_M;
+            GameSettings.FieldOfView = GameSettings.DEFAULT_FOV;
+            GameSettings.StretchRes = GameSettings.DEFAULT_STRETCH;
             GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
             GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;

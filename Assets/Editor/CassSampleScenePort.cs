@@ -771,6 +771,10 @@ namespace CassPrototype.EditorTools
                 Debug.Log("[CASS] UPGRADE VALIDATION gameAudio=" + (scooterGo.GetComponent<GameAudio>() != null) +
                           " heightSlider=" + (pause != null && pause.heightSlider != null) +
                           " heightValue=" + (pause != null && pause.heightValueText != null) +
+                          " fovSlider=" + (pause != null && pause.fieldOfViewSlider != null) +
+                          " fovValue=" + (pause != null && pause.fieldOfViewValueText != null) +
+                          " stretchSlider=" + (pause != null && pause.stretchSlider != null) +
+                          " stretchValue=" + (pause != null && pause.stretchValueText != null) +
                           " masterSlider=" + (pause != null && pause.masterSlider != null) +
                           " masterValue=" + (pause != null && pause.masterValueText != null) +
                           " ambienceSlider=" + (pause != null && pause.ambienceSlider != null) +
@@ -997,6 +1001,8 @@ namespace CassPrototype.EditorTools
                       "\n  HUD=" + (hud != null) + (hud != null ? " children=" + hud.childCount + " hasHUDStats=" + (hud.GetComponent<HUDStatsUI>() != null) + " hasPause=" + (hud.GetComponent<PauseMenu>() != null) : "") +
                       "\n  pauseMenuRoot=" + (pause != null && pause.menuRoot != null ? pause.menuRoot.name : "MISSING") +
                       " speedSlider=" + (pause != null && pause.speedSlider != null) +
+                      " fovSlider=" + (pause != null && pause.fieldOfViewSlider != null) +
+                      " stretchSlider=" + (pause != null && pause.stretchSlider != null) +
                       " lighting=" + (Object.FindFirstObjectByType<LightingController>() != null) +
                       " eventSystem=" + (Object.FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>() != null));
         }

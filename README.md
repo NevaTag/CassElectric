@@ -36,7 +36,8 @@ The official WebGL build output goes in `WEB/` (ignored — deployed separately 
 - **Day / lighting / weather** — Day, Winter, Night modes with persisted settings.
 - **Multiplayer** — Photon rooms, chat panel, voice toggle; player rig with first/third-person camera.
 - **Scooter customisation** — pick `ALL PARTS` or one of 13 individual parts (frame, stem, handlebars, grips, levers, display, front wheel, rear wheel, deck, front swingarm, rear swingarm, kickstand, lock pin). Each gets its own RGB colour and `ALBEDO` / `METALLIC` finish, per-part `RESET PART`, `RESET ALL`, and saved `PlayerPrefs` (`cass.scooter.part.<id>.*`) on top of the global `cass.scooter.custom.*` base.
-- **Pause menu** — Settings (drive, screen, sound, police, GUI), Controls, Quit; credits / update log sidebar; every setting persists via `PlayerPrefs`.
+- **Camera view** — first-person FOV slider 60–120° (`cass.fov`, default 72°, third person keeps stock 72°) and stretch-res slider 0–100% (`cass.stretch`, 0 = OFF/native, 100 = 4:3 projection stretched to fill the display; narrows only, never widens).
+- **Pause menu** — Settings (drive, view, sound, police, GUI), Controls, Quit; credits / update log sidebar; every setting persists via `PlayerPrefs`.
 - **HUD customisation** — `HIDE GUI` button on the HUD and in pause Settings; `CUSTOMISE GUI` panel lets you show/hide, resize (50–150%) and nudge X/Y every HUD element, with per-row reset and reset all. `F1` toggles the HUD.
 - **Loading screen** + saved settings restore.
 
