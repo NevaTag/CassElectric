@@ -51,6 +51,25 @@ namespace CassPrototype
         bool dirty = true;
         float blink;
 
+        // The scene ships with a Button on the field root, but its onClick listeners
+        // are runtime-only and never serialized. Wire focus here so a click actually
+        // focuses the field in a built player (ROOM / CHAT were dead in WebGL).
+        void Awake()
+        {
+            Button btn = GetComponent<Button>();
+            if (btn == null) btn = gameObject.AddComponent<Button>();
+            btn.transition = Selectable.Transition.None;
+            Image bg = GetComponent<Image>();
+            if (bg != null) btn.targetGraphic = bg;
+            btn.onClick.RemoveListener(FocusFromClick);
+            btn.onClick.AddListener(FocusFromClick);
+        }
+
+        void FocusFromClick()
+        {
+            SetFocus(true);
+        }
+
         void OnEnable()
         {
             dirty = true;

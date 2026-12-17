@@ -77,6 +77,10 @@ namespace CassPrototype
         public Button guiHideButton;
         public Text guiHideButtonLabel;
 
+        [Header("SETTINGS: ACCOUNT")]
+        // Shows the player's PlayFab ID at the bottom of SETTINGS.
+        public Text playFabIdText;
+
         [Header("QUIT")]
         public Button resumeButton;
         public Button quitButton;
@@ -89,6 +93,8 @@ namespace CassPrototype
         public Text updateLogToggleLabel;
         public Text updateLogText;
         public Text comingSoonText;
+
+        CassNetwork network;
 
         void Awake()
         {
@@ -170,11 +176,24 @@ namespace CassPrototype
             RefreshAll();
         }
 
-        void OnEnable() { GameSettings.Changed += RefreshAll; HudCustomiser.Changed += RefreshGuiButtons; }
-        void OnDisable() { GameSettings.Changed -= RefreshAll; HudCustomiser.Changed -= RefreshGuiButtons; }
+        void OnEnable()
+        {
+            GameSettings.Changed += RefreshAll;
+            HudCustomiser.Changed += RefreshGuiButtons;
+            if (network == null) network = FindFirstObjectByType<CassNetwork>();
+            if (network != null) network.StateChanged += RefreshAccount;
+        }
+
+        void OnDisable()
+        {
+            GameSettings.Changed -= RefreshAll;
+            HudCustomiser.Changed -= RefreshGuiButtons;
+            if (network != null) network.StateChanged -= RefreshAccount;
+        }
 
         void OnDestroy()
         {
+            if (network != null) network.StateChanged -= RefreshAccount;
             IsPaused = false;
             Time.timeScale = 1f;
         }
@@ -296,7 +315,17 @@ namespace CassPrototype
             RefreshVolumeLabels();
             RefreshUpdateLog();
             RefreshGuiButtons();
+            RefreshAccount();
             SyncSliders();
+        }
+
+        // PlayFab ID footer in SETTINGS; refreshes on login / account switch.
+        void RefreshAccount()
+        {
+            if (playFabIdText == null) return;
+            if (network == null) network = FindFirstObjectByType<CassNetwork>();
+            string id = network != null ? network.PlayFabId : "";
+            playFabIdText.text = string.IsNullOrEmpty(id) ? "PLAYFAB ID: NOT CONNECTED" : "PLAYFAB ID: " + id;
         }
 
         void RefreshGuiButtons()

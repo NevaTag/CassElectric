@@ -224,6 +224,18 @@ namespace CassPrototype.EditorTools
             Check(pc.cameraTransform.localPosition.z < -1.5f, "third person camera pulls behind player z=" + pc.cameraTransform.localPosition.z.ToString("0.00"));
             Check(pc.cameraTransform.localPosition.y > 1.5f, "third person camera lifts above pivot y=" + pc.cameraTransform.localPosition.y.ToString("0.00"));
             Check(Vector3.Dot(pc.transform.position - pc.cameraTransform.position, pc.cameraTransform.forward) > 0f, "third person camera looks at player");
+            Camera viewCam = pc.cameraTransform.GetComponent<Camera>();
+            float fovThirdPerson = viewCam.fieldOfView;
+            Check(Mathf.Abs(fovThirdPerson - GameSettings.FieldOfView) < 0.01f,
+                "third person keeps the FOV setting fov=" + fovThirdPerson.ToString("0.0"));
+            GameSettings.FieldOfView = 100f;
+            Step(2, new KeyboardState());
+            Check(Mathf.Abs(viewCam.fieldOfView - 100f) < 0.01f,
+                "FOV slider drives the camera in third person fov=" + viewCam.fieldOfView.ToString("0.0"));
+            GameSettings.FieldOfView = GameSettings.DEFAULT_FOV;
+            Step(2, new KeyboardState());
+            Check(Mathf.Abs(viewCam.fieldOfView - GameSettings.DEFAULT_FOV) < 0.01f,
+                "FOV restored in third person fov=" + viewCam.fieldOfView.ToString("0.0"));
             Step(1, new KeyboardState(Key.V));
             Check(!pc.ThirdPerson, "V toggles back to first person");
             Step(30, new KeyboardState());
@@ -248,6 +260,24 @@ namespace CassPrototype.EditorTools
             Check(sc.IsMounted, "scooter IsMounted");
             Step(3, new KeyboardState());
             Check(!pc.GetComponent<CharacterController>().enabled, "CharacterController disabled while mounted");
+
+            // ---- Space jumps the scooter: launch, rise, heavier fall, land ----
+            Step(10, new KeyboardState());
+            float jumpBaseY = sc.GroundHeight;
+            Check(sc.IsGrounded && !sc.IsAirborne, "scooter grounded before the jump");
+            Step(1, new KeyboardState(Key.Space));
+            Check(sc.IsAirborne && !sc.IsGrounded, "Space launches the scooter into the air");
+            float jumpPeak = sc.GroundHeight;
+            for (int i = 0; i < 20; i++)
+            {
+                Step(1, new KeyboardState(Key.Space));
+                jumpPeak = Mathf.Max(jumpPeak, sc.GroundHeight);
+            }
+            Check(jumpPeak > jumpBaseY + 0.5f, "jump climbs off the ground peak=" + (jumpPeak - jumpBaseY).ToString("0.00") + "m");
+            Step(60, new KeyboardState());
+            Check(!sc.IsAirborne && sc.IsGrounded && Mathf.Abs(sc.GroundHeight - jumpBaseY) < 0.05f,
+                "scooter lands back on the ground after the jump groundY=" + sc.GroundHeight.ToString("0.000"));
+            Check(!sc.IsCrashed, "landing the jump does not crash");
 
             // ---- third person while mounted ----
             Step(1, new KeyboardState(Key.V));
@@ -292,6 +322,31 @@ namespace CassPrototype.EditorTools
             Step(10, new KeyboardState(), new MouseState { delta = new Vector2(80f, 0f) });
             Check(Mathf.Abs(Mathf.DeltaAngle(relockYaw, pc.cameraTransform.localEulerAngles.y)) > 3f,
                 "mouse look resumes after ALT relock yaw=" + pc.cameraTransform.localEulerAngles.y.ToString("0.0"));
+
+            // ---- . also frees the mouse, same toggle as ALT ----
+            Step(1, new KeyboardState());
+            Step(1, new KeyboardState(Key.Period));
+            Check(pc.CursorFree, ". toggles the cursor free like ALT");
+            Step(1, new KeyboardState());
+            float dotFreeYaw = pc.cameraTransform.localEulerAngles.y;
+            Step(10, new KeyboardState(), new MouseState { delta = new Vector2(140f, 0f) });
+            Check(pc.CursorFree && Mathf.Abs(Mathf.DeltaAngle(dotFreeYaw, pc.cameraTransform.localEulerAngles.y)) < 0.01f,
+                ". free mouse leaves the camera alone");
+            Step(1, new KeyboardState(Key.Period));
+            Check(!pc.CursorFree, ". again relocks the mouse");
+            Step(1, new KeyboardState());
+
+            // ---- hold G snaps the view 180 deg backwards, release restores forward ----
+            Vector3 fwdBeforeG = pc.cameraTransform.forward;
+            Step(1, new KeyboardState(Key.G));
+            Check(pc.LookBack, "holding G turns the camera backwards");
+            Check(Vector3.Dot(pc.cameraTransform.forward, fwdBeforeG) < -0.9f,
+                "G look-back snaps 180 deg instantly dot=" + Vector3.Dot(pc.cameraTransform.forward, fwdBeforeG).ToString("0.000") +
+                " yaw=" + pc.cameraTransform.localEulerAngles.y.ToString("0"));
+            Step(1, new KeyboardState());
+            Check(!pc.LookBack && Vector3.Dot(pc.cameraTransform.forward, fwdBeforeG) > 0.9f,
+                "releasing G restores the forward view dot=" + Vector3.Dot(pc.cameraTransform.forward, fwdBeforeG).ToString("0.000"));
+            Step(1, new KeyboardState());
 
             // ---- hands land on the handlebar grips ----
             Step(45, new KeyboardState());
@@ -557,12 +612,16 @@ namespace CassPrototype.EditorTools
             float crashKmhStart = sc.CurrentKmh;
             float crashRollPeak = 0f;
             float crashLateralPeak = 0f;
+            float crashPitchPeak = 0f;
             for (int i = 0; i < 20; i++)
             {
                 Step(1, new KeyboardState(Key.W));
                 crashRollPeak = Mathf.Max(crashRollPeak, Mathf.Abs(sc.CrashRoll));
                 crashLateralPeak = Mathf.Max(crashLateralPeak, Mathf.Abs(sc.CrashLateralSpeed));
+                crashPitchPeak = Mathf.Max(crashPitchPeak, sc.CrashPitch);
             }
+            Check(crashPitchPeak > sc.crashPitchDeg,
+                "crash impact kicks the nose down past the rest pitch peak=" + crashPitchPeak.ToString("0.0") + " rest=" + sc.crashPitchDeg.ToString("0.0"));
             Check(sc.IsCrashed && sc.CurrentKmh < crashKmhStart,
                 "throttle ignored during crash slide, speed bleeds " + crashKmhStart.ToString("0.0") + " -> " + sc.CurrentKmh.ToString("0.0"));
             Check(crashRollPeak > sc.crashRollDeg + 2f,
@@ -830,8 +889,10 @@ namespace CassPrototype.EditorTools
             Text controlsBody = pausePanelT != null && pausePanelT.Find("CONTROLS_PANEL/CONTROLS_TEXT") != null
                 ? pausePanelT.Find("CONTROLS_PANEL/CONTROLS_TEXT").GetComponent<Text>() : null;
             Check(controlsBody != null && controlsBody.fontSize >= 26 && controlsBody.text.Contains("2.2x") && controlsBody.text.Contains("2.5x") &&
-                  controlsBody.text.Contains("ALT") && controlsBody.text.Contains("HANDLEBAR STAND") && controlsBody.text.Contains("HOLD W ALONE"),
-                "controls text enlarged + documents trick caps, ALT free mouse and handlebar stand font=" + (controlsBody != null ? controlsBody.fontSize.ToString() : "missing"));
+                  controlsBody.text.Contains("ALT") && controlsBody.text.Contains("HANDLEBAR STAND") && controlsBody.text.Contains("HOLD W ALONE") &&
+                  controlsBody.text.Contains("SPACE") && controlsBody.text.Contains("JUMP") &&
+                  controlsBody.text.Contains("G (HOLD)") && controlsBody.text.Contains("LOOK") && controlsBody.text.Contains("ALT OR ."),
+                "controls text enlarged + documents trick caps, ALT/. free mouse, SPACE jump, G look back and handlebar stand font=" + (controlsBody != null ? controlsBody.fontSize.ToString() : "missing"));
             Transform settingsBodyT = pausePanelT != null ? pausePanelT.Find("SETTINGS_PANEL") : null;
             if (settingsBodyT != null)
             {
@@ -853,12 +914,39 @@ namespace CassPrototype.EditorTools
                     " hint=" + (pHint != null ? pHint.anchoredPosition.y.ToString("0") : "missing"));
                 Check(pHint != null && pHint.anchoredPosition.y >= -420f, "police hint stays inside the settings panel");
                 Check(driveHintT != null && driveHintT.text.Contains("40") && driveHintT.text.Contains("STOCK"), "drive hint documents 40 default / 70 stock='" + (driveHintT != null ? driveHintT.text : "missing") + "'");
+
+                // ---- SETTINGS footer: player's PlayFab ID at the bottom of the panel ----
+                Text accountLabelT = settingsBodyT.Find("ACCOUNT_LABEL") != null ? settingsBodyT.Find("ACCOUNT_LABEL").GetComponent<Text>() : null;
+                Text accountIdT = settingsBodyT.Find("ACCOUNT_ID") != null ? settingsBodyT.Find("ACCOUNT_ID").GetComponent<Text>() : null;
+                RectTransform accountRt = accountIdT != null ? accountIdT.rectTransform : null;
+                Check(pause.playFabIdText != null && pause.playFabIdText == accountIdT && accountLabelT != null &&
+                      accountLabelT.text == "PLAYFAB ID" && accountIdT.text.StartsWith("PLAYFAB ID:") &&
+                      accountRt != null && accountRt.anchoredPosition.y <= -460f &&
+                      accountRt.anchoredPosition.y - accountRt.sizeDelta.y >= -614f,
+                    "SETTINGS footer shows the PlayFab ID at the bottom of the panel text='" + (accountIdT != null ? accountIdT.text : "missing") + "'");
+                string footerOldPf = PlayerPrefs.GetString(CassNetwork.PlayFabIdPrefKey, "");
+                string footerOldCustom = PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, "");
+                net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_FOOTER_TEST", NewlyCreated = false });
+                MethodInfo raiseStateMi = typeof(CassNetwork).GetMethod("RaiseState", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (raiseStateMi != null) raiseStateMi.Invoke(net, null);
+                Check(accountIdT != null && accountIdT.text == "PLAYFAB ID: PF_FOOTER_TEST",
+                    "PlayFab ID footer follows login state text='" + (accountIdT != null ? accountIdT.text : "missing") + "'");
+                if (footerOldPf.Length > 0) PlayerPrefs.SetString(CassNetwork.PlayFabIdPrefKey, footerOldPf); else PlayerPrefs.DeleteKey(CassNetwork.PlayFabIdPrefKey);
+                if (footerOldCustom.Length > 0) PlayerPrefs.SetString(CassNetwork.CustomIdPrefKey, footerOldCustom); else PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
+                PlayerPrefs.Save();
+                net.ClearLoginState();
+                if (raiseStateMi != null) raiseStateMi.Invoke(net, null);
+                Check(accountIdT != null && (footerOldPf.Length == 0
+                        ? accountIdT.text == "PLAYFAB ID: NOT CONNECTED"
+                        : accountIdT.text == "PLAYFAB ID: " + footerOldPf),
+                    "PlayFab ID footer restores after logout text='" + (accountIdT != null ? accountIdT.text : "missing") + "'");
             }
             Transform hudHintT = pause.menuRoot != null && pause.menuRoot.transform.parent != null
                 ? pause.menuRoot.transform.parent.Find("CONTROLS_HINT") : null;
             Text hudHint = hudHintT != null ? hudHintT.GetComponent<Text>() : null;
-            Check(hudHint != null && hudHint.text.Contains("ALT") && hudHint.text.Contains("1-4") && hudHint.text.Contains("TRICKS"),
-                "HUD controls hint lists ALT mouse and 1-4 tricks='" + (hudHint != null ? hudHint.text : "missing") + "'");
+            Check(hudHint != null && hudHint.text.Contains("ALT / .") && hudHint.text.Contains("1-4") && hudHint.text.Contains("TRICKS") &&
+                  hudHint.text.Contains("SPACE - JUMP") && hudHint.text.Contains("G - LOOK BACK"),
+                "HUD controls hint lists ALT/. mouse, SPACE jump, G look back and 1-4 tricks='" + (hudHint != null ? hudHint.text : "missing") + "'");
             Check(pause.heightSlider != null && pause.heightValueText != null, "pause height slider wired");
             Check(pause.masterSlider != null && pause.ambienceSlider != null && pause.scooterSlider != null && pause.sfxSlider != null, "pause volume sliders wired");
             pause.heightSlider.value = 1.80f;
@@ -876,7 +964,6 @@ namespace CassPrototype.EditorTools
             Check(pause.heightValueText.text == "1.45 M" && pause.masterValueText.text == "80%", "RefreshAll syncs labels=" + pause.heightValueText.text + " " + pause.masterValueText.text);
 
             // ---- first-person FOV slider 60 - 120 deg ----
-            Camera viewCam = pc.cameraTransform.GetComponent<Camera>();
             Check(pause.fieldOfViewSlider != null && pause.fieldOfViewValueText != null &&
                   Mathf.Approximately(pause.fieldOfViewSlider.minValue, 60f) && Mathf.Approximately(pause.fieldOfViewSlider.maxValue, 120f) &&
                   pause.fieldOfViewSlider.wholeNumbers,
@@ -895,12 +982,12 @@ namespace CassPrototype.EditorTools
             Step(1, new KeyboardState());
             Step(1, new KeyboardState(Key.V));
             Step(30, new KeyboardState());
-            Check(pc.ThirdPerson && pc.ThirdPersonBlend > 0.9f && Mathf.Abs(viewCam.fieldOfView - 72f) < 0.1f,
-                "third person keeps stock 72 fov while first-person slider is 110 fov=" + viewCam.fieldOfView.ToString("0.0"));
+            Check(pc.ThirdPerson && pc.ThirdPersonBlend > 0.9f && Mathf.Abs(viewCam.fieldOfView - 110f) < 0.05f,
+                "third person follows the FOV slider fov=" + viewCam.fieldOfView.ToString("0.0"));
             Step(1, new KeyboardState(Key.V));
             Step(30, new KeyboardState());
             Check(!pc.ThirdPerson && pc.ThirdPersonBlend <= 0f && Mathf.Abs(viewCam.fieldOfView - 110f) < 0.05f,
-                "back in first person restores slider fov=" + viewCam.fieldOfView.ToString("0.0"));
+                "back in first person keeps slider fov=" + viewCam.fieldOfView.ToString("0.0"));
             pause.fieldOfViewSlider.value = 72f;
             Step(1, new KeyboardState());
             Check(Mathf.Abs(viewCam.fieldOfView - 72f) < 0.05f, "FOV slider 72 restores stock camera fov=" + viewCam.fieldOfView.ToString("0.0"));
@@ -1356,8 +1443,13 @@ namespace CassPrototype.EditorTools
             netUi.OpenRoomPanel();
             Check(netUi.roomPanel.activeSelf && CassNetworkUI.AnyModalOpen && CassNetworkUI.BlocksGameplay, "ROOM panel opens and blocks gameplay input");
             Check(!netUi.leaveRoomButton.interactable, "LEAVE disabled while offline / not in room");
-            netUi.roomField.SetFocus(true);
-            Check(CassTextField.AnyFocused && netUi.roomField.Focused, "room text field takes focus");
+            // Simulate a real mouse click on the field: the scene serializes no
+            // persistent onClick calls, so only CassTextField.Awake's runtime
+            // listener makes this focus the field (typing fix for built players).
+            Button roomFieldBtn = netUi.roomField.GetComponent<Button>();
+            Check(roomFieldBtn != null && roomFieldBtn.transition == Selectable.Transition.None, "room field ships a plain click button");
+            roomFieldBtn.onClick.Invoke();
+            Check(CassTextField.AnyFocused && netUi.roomField.Focused, "clicking the room text field focuses it at runtime");
             TypeInto(netUi.roomField, "neo");
             Check(netUi.roomField.Text == "NEO", "room field uppercases typed name=" + netUi.roomField.Text);
             PressKeyOn(netUi.roomField, Key.Backspace);
@@ -1380,8 +1472,10 @@ namespace CassPrototype.EditorTools
             // CHAT panel open, type a message, Enter sends
             netUi.OpenChatPanel();
             Check(netUi.chatPanel.activeSelf && !netUi.roomPanel.activeSelf && CassNetworkUI.BlocksGameplay, "CHAT panel opens and closes ROOM panel");
-            netUi.chatField.SetFocus(true);
-            Check(CassTextField.AnyFocused, "chat text field takes focus");
+            Button chatFieldBtn = netUi.chatField.GetComponent<Button>();
+            Check(chatFieldBtn != null, "chat field ships a click button");
+            chatFieldBtn.onClick.Invoke();
+            Check(CassTextField.AnyFocused && netUi.chatField.Focused, "clicking the chat text field focuses it at runtime");
             TypeInto(netUi.chatField, "gg wp");
             Check(netUi.chatField.Text == "gg wp", "chat field keeps typed case + space=" + netUi.chatField.Text);
             PressKeyOn(netUi.chatField, Key.Enter);
@@ -1576,11 +1670,13 @@ namespace CassPrototype.EditorTools
 
                 // ---- per-part customisation: select STEM, recolour + finish only the stem, persist ----
                 custom.ResetCustomisation();
-                Check(ScooterCustomise.PartIds.Length == 13 && custom.PartCount == 13 && custom.UnassignedRenderers == 0 &&
-                      custom.partButtons.Length == 14 && custom.partButtonLabels.Length == 14 &&
+                Check(ScooterCustomise.PartIds.Length == 14 && custom.PartCount == 14 && custom.UnassignedRenderers == 0 &&
+                      custom.partButtons.Length == 15 && custom.partButtonLabels.Length == 15 &&
                       custom.partButtonLabels[0].text == "ALL PARTS" && custom.partButtonLabels[1].text == "FRAME" &&
-                      custom.partButtonLabels[2].text == "STEM" && custom.partButtonLabels[13].text == "LOCK PIN",
-                    "customise lists ALL + 13 scooter parts parts=" + custom.PartCount);
+                      custom.partButtonLabels[2].text == "STEM" && custom.partButtonLabels[13].text == "LOCK PIN" &&
+                      custom.partButtonLabels[14].text == "SCOOTER DECAL",
+                    "customise lists ALL + 14 scooter parts incl SCOOTER DECAL parts=" + custom.PartCount + " lastLabel=" +
+                    (custom.partButtonLabels.Length > 14 ? custom.partButtonLabels[14].text : "missing"));
                 bool renderersMapped = true;
                 int[] rendererPartIndex = new int[scooterRenderers.Length];
                 for (int i = 0; i < scooterRenderers.Length; i++)
@@ -1593,7 +1689,7 @@ namespace CassPrototype.EditorTools
                 for (int i = 0; i < ScooterCustomise.PartIds.Length; i++) if (ScooterCustomise.PartIds[i] == "stem") stemIdx = i;
                 int stemRenderers = 0;
                 for (int i = 0; i < scooterRenderers.Length; i++) if (rendererPartIndex[i] == stemIdx) stemRenderers++;
-                Check(stemIdx >= 0 && stemRenderers == 4, "STEM part maps the 4 stem / steering / hinge renderers=" + stemRenderers);
+                Check(stemIdx >= 0 && stemRenderers == 3, "STEM part maps the 3 remaining stem / steering / hinge renderers=" + stemRenderers);
                 custom.partButtons[stemIdx + 1].onClick.Invoke();
                 Check(custom.SelectedPart == stemIdx && custom.selectedPartText.text == "EDITING: STEM" &&
                       custom.resetButtonLabel.text == "RESET PART",
@@ -1622,7 +1718,7 @@ namespace CassPrototype.EditorTools
                         }
                     }
                 }
-                Check(stemRed && othersUntouched && stemMatCount >= 4,
+                Check(stemRed && othersUntouched && stemMatCount >= 3,
                     "STEM recolour only changes stem materials matCount=" + stemMatCount);
                 Check(PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 1 &&
                       PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "custom"), 0) == 1 &&
@@ -1631,7 +1727,7 @@ namespace CassPrototype.EditorTools
                       PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("stem", "b"), -1f) < 0.001f &&
                       PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("frame", "on"), 0) == 0,
                     "per-part STEM override saved without touching other parts");
-                Check(custom.statusText.text.Contains("STEM - 4 PARTS") && custom.statusText.text.Contains("#FF0000") &&
+                Check(custom.statusText.text.Contains("STEM - 3 PARTS") && custom.statusText.text.Contains("#FF0000") &&
                       custom.colorHexText.text == "#FF0000",
                     "panel reports selected part + colour='" + custom.statusText.text.Replace("\n", " / ") + "'");
                 custom.finishButton.onClick.Invoke();
@@ -1675,6 +1771,73 @@ namespace CassPrototype.EditorTools
                 }
                 Check(stemRestored && PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 0,
                     "RESET PART restores only the stem and clears its override save");
+
+                // ---- SCOOTER DECAL: owns Steringcolumnstl0011 separately from STEM ----
+                int decalIdx = -1, decalRenderer = -1;
+                for (int i = 0; i < ScooterCustomise.PartIds.Length; i++)
+                    if (ScooterCustomise.PartIds[i] == "decal") decalIdx = i;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                    if (scooterRenderers[i] != null && scooterRenderers[i].name.ToLowerInvariant().StartsWith("steringcolumnstl0011"))
+                        decalRenderer = i;
+                Check(decalIdx >= 0 && ScooterCustomise.PartNames[decalIdx] == "SCOOTER DECAL" &&
+                      decalRenderer >= 0 && rendererPartIndex[decalRenderer] == decalIdx &&
+                      rendererPartIndex[decalRenderer] != stemIdx,
+                    "SCOOTER DECAL part owns the Steringcolumnstl0011 renderer decalIdx=" + decalIdx +
+                    " renderer=" + (decalRenderer >= 0 ? scooterRenderers[decalRenderer].name : "missing") +
+                    " mapped=" + (decalRenderer >= 0 ? rendererPartIndex[decalRenderer] : -99) + " stemIdx=" + stemIdx);
+                custom.partButtons[decalIdx + 1].onClick.Invoke();
+                Check(custom.SelectedPart == decalIdx && custom.selectedPartText.text == "EDITING: SCOOTER DECAL" &&
+                      custom.resetButtonLabel.text == "RESET PART",
+                    "SCOOTER DECAL button selects only the decal label=" + custom.selectedPartText.text);
+                custom.redSlider.value = 128f;
+                custom.greenSlider.value = 0f;
+                custom.blueSlider.value = 255f;
+                Color wantDecal = new Color(128f / 255f, 0f, 1f, 1f);
+                bool decalRecoloured = true, decalOthersUntouched = true;
+                int decalMatCount = 0;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (i == decalRenderer)
+                        {
+                            decalMatCount++;
+                            if (Mathf.Abs(c.r - wantDecal.r) > 0.01f || c.g > 0.01f || Mathf.Abs(c.b - wantDecal.b) > 0.01f)
+                                decalRecoloured = false;
+                        }
+                        else
+                        {
+                            Color o = originalColors[i];
+                            if (Mathf.Abs(c.r - o.r) > 0.01f || Mathf.Abs(c.g - o.g) > 0.01f || Mathf.Abs(c.b - o.b) > 0.01f)
+                                decalOthersUntouched = false;
+                        }
+                    }
+                }
+                Check(decalRecoloured && decalOthersUntouched && decalMatCount >= 1,
+                    "SCOOTER DECAL recolour only changes Steringcolumnstl0011 mats=" + decalMatCount);
+                Check(PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("decal", "on"), 0) == 1 &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("decal", "custom"), 0) == 1 &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("decal", "r"), -1f) - 128f / 255f) < 0.001f &&
+                      PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("decal", "g"), -1f) < 0.001f &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PartPrefKey("decal", "b"), -1f) - 1f) < 0.001f &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("stem", "on"), 0) == 0,
+                    "SCOOTER DECAL override saved independently of STEM");
+                custom.resetButton.onClick.Invoke();
+                bool decalResetOk = PlayerPrefs.GetInt(ScooterCustomise.PartPrefKey("decal", "on"), 0) == 0;
+                for (int i = 0; i < scooterRenderers.Length && decalResetOk; i++)
+                {
+                    if (i != decalRenderer) continue;
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        if (Mathf.Abs(c.r - originalColors[i].r) > 0.01f || Mathf.Abs(c.g - originalColors[i].g) > 0.01f ||
+                            Mathf.Abs(c.b - originalColors[i].b) > 0.01f) decalResetOk = false;
+                    }
+                }
+                Check(decalResetOk, "RESET PART restores SCOOTER DECAL colour and clears its save");
 
                 // ALL PARTS base + per-part override stacking, and ALL edit clears part overrides.
                 custom.partButtons[0].onClick.Invoke();

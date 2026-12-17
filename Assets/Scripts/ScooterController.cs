@@ -89,6 +89,15 @@ namespace CassPrototype
         public float gravity = 20f;
         public LayerMask groundMask = 1;
 
+        [Header("JUMP (SPACE)")]
+        public float jumpSpeed = 6.4f;           // m/s launch: about 0.9 m at the default rise gravity
+        public float riseGravity = 26f;          // m/s^2 while the hop is still climbing
+        public float fallGravity = 34f;          // m/s^2 on the way down: heavier, snappier landing
+        public float jumpCutGravity = 62f;       // m/s^2 when Space is released early (short hop)
+        public float airSteerScale = 0.45f;      // steering authority while off the ground
+        public float airDrag = 0.6f;             // m/s^2 forward drag while airborne
+        public float landCompressScale = 0.05f;  // suspension squash per m/s of landing speed
+
         [Header("OBSTACLES")]
         public LayerMask obstacleMask = 1;
         public float obstacleRadius = 0.30f;        // sphere radius swept ahead of the deck
@@ -121,6 +130,9 @@ namespace CassPrototype
         public float CrashLateralSpeed => crashLateral;
         public int CrashCount => crashCount;
         public bool IsGrounded => grounded;
+        public bool IsAirborne => airborne;
+        public float AirTime => airTime;
+        public float LandCompress => landCompress;
         public float GroundHeight => groundPos.y;
 
         float yaw;
@@ -154,6 +166,11 @@ namespace CassPrototype
         bool policeHold;
         bool remountRequested;
         bool wasMounted;
+        bool airborne;
+        bool jumpHeld;
+        bool jumpHeldPrev;
+        float airTime;
+        float landCompress;
         bool trick1Held, trick2Held, feetSwapHeld, trick4Held;
         readonly RaycastHit[] wallHits = new RaycastHit[16];
 
@@ -206,9 +223,12 @@ namespace CassPrototype
 
             bool w = false, s = false, a = false, d = false, shift = false;
             bool trick1Now = false, trick2Now = false, feetSwapNow = false, trick4Now = false;
+            bool jumpNow = false;
             if (riding && kb != null)
             {
                 shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+                jumpHeld = kb.spaceKey.isPressed;
+                jumpNow = jumpHeld;
 
                 if (controlsLive)
                 {
@@ -216,6 +236,8 @@ namespace CassPrototype
                     s = kb.sKey.isPressed;
                     a = kb.aKey.isPressed;
                     d = kb.dKey.isPressed;
+                    // Space hops the scooter; edge-detected so one press is one hop.
+                    if (jumpNow && !jumpHeldPrev && grounded && !airborne) Jump();
                     // Edge-detect the trick keys on held state: one press is one toggle
                     // even if the input system updates more than once in a frame.
                     trick1Now = kb.digit1Key.isPressed;
@@ -238,6 +260,7 @@ namespace CassPrototype
             trick2Held = trick2Now;
             feetSwapHeld = feetSwapNow;
             trick4Held = trick4Now;
+            jumpHeldPrev = jumpNow;
             bool wHeldRaw = riding && kb != null && kb.wKey.isPressed;
 
             float maxMps = Mathf.Max(1f, GameSettings.MaxSpeedMs);
@@ -247,7 +270,7 @@ namespace CassPrototype
             float speedAtStart = SpeedMps;
 
             // ---- THROTTLE / BRAKE / REVERSE ----
-            if (!crashed && !recovering && !loopout)
+            if (!crashed && !recovering && !loopout && !airborne)
             {
                 if (w && !s)
                 {
@@ -279,6 +302,11 @@ namespace CassPrototype
                 if (speed > maxMps)
                     speed = Mathf.MoveTowards(speed, maxMps, brakeDeceleration * dt);
             }
+            else if (airborne)
+            {
+                // No tyre on the road: keep the launch speed, just bleed a little drag.
+                speed = Mathf.MoveTowards(speed, 0f, airDrag * dt);
+            }
 
             // ---- STEERING ----
             float targetSteer = (!crashed && !recovering && !loopout) ? ((d ? 1f : 0f) - (a ? 1f : 0f)) : 0f;
@@ -289,7 +317,7 @@ namespace CassPrototype
             float highSpeedTaper = Mathf.Lerp(1f, 0.55f, Mathf.Clamp01(speedAbs / maxMps));
             float dir = speed >= 0f ? 1f : -1f;
             if (!crashed && !recovering)
-                yaw += steerInput * steeringYawRate * turnFactor * highSpeedTaper * dir * dt;
+                yaw += steerInput * steeringYawRate * turnFactor * highSpeedTaper * dir * (airborne ? airSteerScale : 1f) * dt;
 
             steerVisual = Mathf.MoveTowards(steerVisual, steerInput * maxSteerVisualAngle, 240f * dt);
             if (steeringPivot != null)
@@ -378,7 +406,7 @@ namespace CassPrototype
                         StartCrash(true);
                     }
                 }
-                else if (!crashed && !recovering)
+                else if (!crashed && !recovering && !airborne)
                 {
                     // Shift+W latches the wheelie: once the front is up past 8 deg,
                     // holding W alone keeps it lifting until W is let go or S is tapped.
@@ -473,6 +501,9 @@ namespace CassPrototype
                     speed = 0f;
                     SpeedMps = 0f;
                     verticalVelocity = 0f;
+                    airborne = false;
+                    airTime = 0f;
+                    landCompress = 0f;
                     crashRoll = 0f;
                     crashRollVel = 0f;
                     crashPitch = 0f;
@@ -551,26 +582,49 @@ namespace CassPrototype
 
             bool hitGround = Physics.Raycast(gp + Vector3.up * groundProbeUp, Vector3.down,
                 out RaycastHit hit, groundProbeUp + groundProbeDown, groundMask, QueryTriggerInteraction.Ignore);
-            if (hitGround)
+            float targetY = hitGround ? hit.point.y : gp.y;
+
+            if (airborne)
             {
-                float targetY = hit.point.y;
+                // Jump arc: lighter while climbing, heavier on the way down, and a short
+                // hop when Space is let go early. Landing snaps to the surface and
+                // squashes the suspension by the impact speed.
+                airTime += dt;
+                float g = verticalVelocity > 0f ? (jumpHeld ? riseGravity : jumpCutGravity) : fallGravity;
+                verticalVelocity -= g * dt;
+                gp.y += verticalVelocity * dt;
+                grounded = false;
+                if (hitGround && verticalVelocity <= 0f && gp.y <= targetY + 0.01f)
+                {
+                    gp.y = targetY;
+                    landCompress = Mathf.Clamp(Mathf.Abs(verticalVelocity) * landCompressScale, 0f, 0.14f);
+                    verticalVelocity = 0f;
+                    airborne = false;
+                    grounded = true;
+                    airTime = 0f;
+                }
+            }
+            else if (hitGround)
+            {
+                float targetSurface = hit.point.y;
                 // Follow hills and slopes directly: smoothing the height lagged the bike
                 // under rising terrain at speed (and then it never caught back up).
                 float maxSnap = Mathf.Max(0.4f, Mathf.Abs(stepDist) * 2.5f);
-                if (!grounded || Mathf.Abs(targetY - gp.y) <= maxSnap)
-                    gp.y = targetY;
+                if (!grounded || Mathf.Abs(targetSurface - gp.y) <= maxSnap)
+                    gp.y = targetSurface;
                 else
-                    gp.y = Mathf.Lerp(gp.y, targetY, 1f - Mathf.Exp(-groundFollowSpeed * dt));
+                    gp.y = Mathf.Lerp(gp.y, targetSurface, 1f - Mathf.Exp(-groundFollowSpeed * dt));
                 verticalVelocity = 0f;
                 grounded = true;
             }
             else
             {
-                verticalVelocity -= gravity * dt;
+                verticalVelocity -= fallGravity * dt;
                 gp.y += verticalVelocity * dt;
                 grounded = false;
             }
             groundPos = gp;
+            landCompress = Mathf.MoveTowards(landCompress, 0f, 0.35f * dt);
 
             // ---- APPLY TRANSFORM (pivot around rear tyre contact) ----
             Quaternion yawRot = yawNow;
@@ -591,8 +645,8 @@ namespace CassPrototype
                 float accelSquat = (w && speed > 0.5f) ? 0.35f : 0f;
                 float wheelie01 = Mathf.Clamp01(wheelieDeg / 45f);
 
-                float frontComp = Mathf.Clamp01(0.22f * sn + roadF * sn * 0.55f + brakeDive - wheelie01 * 0.85f);
-                float rearComp = Mathf.Clamp01(0.22f * sn + roadR * sn * 0.55f + accelSquat + wheelie01 * 0.30f);
+                float frontComp = Mathf.Clamp01(0.22f * sn + roadF * sn * 0.55f + brakeDive - wheelie01 * 0.85f + landCompress * 5f);
+                float rearComp = Mathf.Clamp01(0.22f * sn + roadR * sn * 0.55f + accelSquat + wheelie01 * 0.30f + landCompress * 5f);
                 if (crashed) { frontComp = 0.55f; rearComp = 0.7f; }
 
                 frontSuspension.Tick(speed, frontComp, dt);
@@ -610,6 +664,18 @@ namespace CassPrototype
         }
 
         bool IsScoringWheelie => IsMounted && grounded && !loopout && !crashed && !recovering && wheelieDeg > 8f;
+
+        // Space hop. Ground follow takes over from the next frame: the scooter leaves
+        // the surface with jumpSpeed and lands under rise/fall gravity.
+        void Jump()
+        {
+            airborne = true;
+            grounded = false;
+            airTime = 0f;
+            verticalVelocity = jumpSpeed;
+            wheelieRate = 0f;
+            wheelieLatched = false;
+        }
 
         // Police car made contact: always puts the rider down, whatever the speed.
         public bool StartPoliceCrash()
@@ -645,6 +711,9 @@ namespace CassPrototype
             recovering = false;
             policeHold = false;
             remountRequested = false;
+            airborne = false;
+            airTime = 0f;
+            landCompress = 0f;
             loopout = fromLoopOver || loopout;
             lockout = true;
             wheelieLatched = false;
@@ -655,8 +724,10 @@ namespace CassPrototype
             // Impact kick: roll snaps over with enough energy to bounce past the
             // rest angle, the bike skids sideways and a hard enough hit spins it.
             crashRollVel = crashSide * (150f + crashImpact * 6.5f);
+            // Nose kick: the front slams down on impact and the pitch spring bounces it
+            // back to the resting nose-down angle, so a fast crash visibly noses in.
             crashPitch = 0f;
-            crashPitchVel = 0f;
+            crashPitchVel = Mathf.Clamp(crashImpact * 9f, 18f, 130f);
             crashLateral = crashSide * crashImpact * crashLateralSlide;
             crashBounce = 0f;
             crashBounceVel = wallImpact && crashImpact >= crashBounceMinSpeed

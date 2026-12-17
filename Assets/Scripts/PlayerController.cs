@@ -34,6 +34,10 @@ namespace CassPrototype
         public float baseEyeHeight = 1.37f;
         public float baseEyeForward = 0.14f;
 
+        [Header("LOOK BACK (G)")]
+        // Hold G: the camera snaps 180 deg round instantly and snaps back on release.
+        public float lookBackAngle = 180f;
+
         [Header("THIRD PERSON (V)")]
         public float thirdPersonDistance = 3.1f;
         public float thirdPersonPivotScale = 0.92f;
@@ -47,8 +51,10 @@ namespace CassPrototype
         public bool ThirdPerson { get; private set; }
         public float ThirdPersonBlend { get; private set; }
         public float ThirdPersonResolvedDistance { get; private set; }
-        // ALT toggles the mouse free for chat / rooms / UI without turning the camera.
+        // ALT or . toggles the mouse free for chat / rooms / UI without turning the camera.
         public bool CursorFree { get; private set; }
+        // Hold G to look backwards over the shoulder; release to snap back.
+        public bool LookBack { get; private set; }
 
         CharacterController cc;
         float yaw;
@@ -59,18 +65,13 @@ namespace CassPrototype
         float appliedHeight = -1f;
         bool vHeld;
         bool altHeld;
-        float baseCameraFov = 72f;
+        bool dotHeld;
         bool aspectOverridden;
 
         void Awake()
         {
             cc = GetComponent<CharacterController>();
             yaw = transform.eulerAngles.y;
-            if (cameraTransform != null)
-            {
-                Camera cam = cameraTransform.GetComponent<Camera>();
-                if (cam != null) baseCameraFov = cam.fieldOfView;
-            }
         }
 
         void Start()
@@ -102,10 +103,15 @@ namespace CassPrototype
             }
         }
 
+        // WebGL turns every Cursor.lockState write into a requestPointerLock call, so
+        // only touch the state when it actually differs. Setting it every frame spammed
+        // the browser lock request and fed the wasm callback stack.
         static void LockCursor(bool locked)
         {
-            Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
-            Cursor.visible = !locked;
+            CursorLockMode mode = locked ? CursorLockMode.Locked : CursorLockMode.None;
+            if (Cursor.lockState != mode) Cursor.lockState = mode;
+            bool visible = !locked;
+            if (Cursor.visible != visible) Cursor.visible = visible;
         }
 
         void Update()
@@ -131,11 +137,23 @@ namespace CassPrototype
             }
             altHeld = altNow;
 
+            // The full stop key is a second free-mouse toggle, same edge rule. Skipped
+            // while a panel or text field owns the keyboard so typing a "." still types.
+            bool dotNow = kb.periodKey.isPressed;
+            if (dotNow && !dotHeld && !PauseMenu.IsPaused && !CassNetworkUI.BlocksGameplay)
+            {
+                CursorFree = !CursorFree;
+                altToggled = true;
+                LockCursor(!CursorFree);
+            }
+            dotHeld = dotNow;
+
             // Room / chat panels and text fields own the keyboard + cursor while open.
             if (CassNetworkUI.BlocksGameplay)
             {
                 LockCursor(false);
                 vHeld = kb.vKey.isPressed;
+                LookBack = false;
                 return;
             }
 
@@ -179,6 +197,10 @@ namespace CassPrototype
             if (kb.eKey.wasPressedThisFrame && !PauseMenu.IsPaused)
                 ToggleMount();
 
+            // Hold G: snap the view 180 deg round instantly, release restores the normal
+            // look. Applied to the camera's local yaw so third person swings round too.
+            LookBack = kb.gKey.isPressed && !PauseMenu.IsPaused;
+
             // Edge-detect V on the held state so one press is one toggle.
             bool vNow = kb.vKey.isPressed;
             if (vNow && !vHeld && !PauseMenu.IsPaused)
@@ -188,7 +210,7 @@ namespace CassPrototype
             if (IsMounted)
             {
                 if (cameraTransform != null)
-                    cameraTransform.localRotation = Quaternion.Euler(pitch, lookYaw, 0f);
+                    cameraTransform.localRotation = Quaternion.Euler(pitch, lookYaw + (LookBack ? lookBackAngle : 0f), 0f);
                 if (rig != null) rig.Mounted = true;
                 UpdateCamera(dt);
                 return;
@@ -197,7 +219,7 @@ namespace CassPrototype
             // ---- ON FOOT ----
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             if (cameraTransform != null)
-                cameraTransform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+                cameraTransform.localRotation = Quaternion.Euler(pitch, LookBack ? lookBackAngle : 0f, 0f);
 
             float x = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
             float z = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
@@ -261,15 +283,15 @@ namespace CassPrototype
 
         // Applies the saved FOV and stretch-res settings to the camera. Runs even
         // while paused (Update's dt == 0 path) so slider drags show live behind
-        // the menu. First person uses the FOV slider; third person keeps the
-        // scene's stock lens. Stretch overrides Camera.aspect only below native.
+        // the menu. The FOV slider drives the lens in both first and third person;
+        // stretch overrides Camera.aspect only below native.
         void ApplyCameraLens()
         {
             if (cameraTransform == null) return;
             Camera cam = cameraTransform.GetComponent<Camera>();
             if (cam == null) return;
 
-            cam.fieldOfView = Mathf.Lerp(GameSettings.FieldOfView, baseCameraFov, ThirdPersonBlend);
+            cam.fieldOfView = GameSettings.FieldOfView;
 
             float nativeAspect = Screen.width / (float)Mathf.Max(1, Screen.height);
             float targetAspect = GameSettings.AspectForStretch(nativeAspect, GameSettings.StretchRes);

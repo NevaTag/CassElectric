@@ -28,13 +28,13 @@ namespace CassPrototype
         {
             "frame", "stem", "handlebars", "grips", "levers", "display",
             "frontwheel", "rearwheel", "deck", "frontswingarm", "rearswingarm",
-            "kickstand", "lockpin"
+            "kickstand", "lockpin", "decal"
         };
         public static readonly string[] PartNames =
         {
             "FRAME", "STEM", "HANDLEBARS", "GRIPS", "LEVERS", "DISPLAY",
             "FRONT WHEEL", "REAR WHEEL", "DECK", "FRONT SWINGARM", "REAR SWINGARM",
-            "KICKSTAND", "LOCK PIN"
+            "KICKSTAND", "LOCK PIN", "SCOOTER DECAL"
         };
         static readonly string[][] PartPrefixes =
         {
@@ -50,7 +50,8 @@ namespace CassPrototype
             new[] { "frontswingarm" },
             new[] { "rearswingarm" },
             new[] { "kickstand" },
-            new[] { "lockpin" }
+            new[] { "lockpin" },
+            new[] { "steringcolumnstl0011" }
         };
 
         public static ScooterCustomise Instance { get; private set; }
@@ -226,17 +227,29 @@ namespace CassPrototype
 
         // ---------------- materials ----------------
 
+        // Longest matching prefix wins, so the more specific SCOOTER DECAL
+        // (steringcolumnstl0011) claims its renderer before the broader stem prefix
+        // (steringcolumnstl) ever sees it, whatever order the parts are listed in.
         PartEntry MatchPart(string rendererName)
         {
             if (string.IsNullOrEmpty(rendererName)) return null;
             string lower = rendererName.ToLowerInvariant();
+            PartEntry best = null;
+            int bestLength = 0;
             for (int p = 0; p < parts.Count && p < PartPrefixes.Length; p++)
             {
                 string[] prefixes = PartPrefixes[p];
                 for (int i = 0; i < prefixes.Length; i++)
-                    if (lower.StartsWith(prefixes[i], StringComparison.Ordinal)) return parts[p];
+                {
+                    string prefix = prefixes[i];
+                    if (prefix.Length > bestLength && lower.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        best = parts[p];
+                        bestLength = prefix.Length;
+                    }
+                }
             }
-            return null;
+            return best;
         }
 
         void BuildMaterialInstances()

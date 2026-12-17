@@ -697,7 +697,7 @@ namespace CassPrototype.EditorTools
 
             // ----- CONTROLS HINT -----
             Text hint = NewText("CONTROLS_HINT", root,
-                "E - MOUNT   W A S D - RIDE / STEER   SHIFT + W - WHEELIE   S - DROP FRONT   1-4 - TRICKS   ALT - FREE MOUSE   V - THIRD PERSON   ESC - MENU",
+                "E - MOUNT   W A S D - RIDE / STEER   SHIFT + W - WHEELIE   SPACE - JUMP   G - LOOK BACK   S - DROP FRONT   1-4 - TRICKS   ALT / . - FREE MOUSE   V - THIRD PERSON   ESC - MENU",
                 17, new Color(1f, 1f, 1f, 0.72f), TextAnchor.MiddleLeft, font);
             Place(hint.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(28f, 22f), new Vector2(1800f, 30f));
 
@@ -828,6 +828,15 @@ namespace CassPrototype.EditorTools
             Place(policeHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -368f), new Vector2(colWidth, 62f));
             policeHint.lineSpacing = 1.1f;
 
+            // Middle column bottom: the player's PlayFab ID (bottom of SETTINGS).
+            Text accountLabel = NewText("ACCOUNT_LABEL", settings, "PLAYFAB ID", 15,
+                new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleLeft, font);
+            Place(accountLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -466f), new Vector2(colWidth, 22f));
+
+            Text accountValue = NewText("ACCOUNT_ID", settings, "PLAYFAB ID: -", 19, Color.white, TextAnchor.MiddleLeft, font);
+            Place(accountValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -490f), new Vector2(colWidth, 30f));
+            accountValue.horizontalOverflow = HorizontalWrapMode.Wrap;
+
             // Right column: sound volumes (0 - 100%).
             Slider masterSlider = MakeSettingSlider("SLIDER_MASTER", "MASTER VOLUME", settings, colRight, -118f, colWidth,
                 0f, 100f, true, Mathf.Round(GameSettings.MasterVolume * 100f), font, out masterLabel, out masterValue);
@@ -865,8 +874,10 @@ namespace CassPrototype.EditorTools
                 "POLICE ONLY CHASE ABOVE 45 KM/H - A POLICE CAR TOUCHING YOU CRASHES YOU\n" +
                 "CRASHED WITH COPS ON YOU? GET BACK ON WITH W WITHIN 3 SECONDS OR LOSE $1,000\n" +
                 "E - MOUNT / DISMOUNT SCOOTER\n" +
+                "SPACE - JUMP THE SCOOTER - LIGHTER WHILE RISING, HEAVIER ON THE WAY DOWN\n" +
                 "V - TOGGLE THIRD PERSON / FIRST PERSON\n" +
-                "ALT - FREE MOUSE FOR CHAT / ROOMS - PRESS AGAIN TO LOOK\n" +
+                "G (HOLD) - SNAP THE CAMERA BACKWARDS - RELEASE TO LOOK FORWARD AGAIN\n" +
+                "ALT OR . - FREE MOUSE FOR CHAT / ROOMS - PRESS AGAIN TO LOOK\n" +
                 "1 - ONE-HANDER (2.2x CAP)   2 - NO-HANDER (2.5x CAP)   3 - SWAP FEET (STANCE)\n" +
                 "4 - HANDLEBAR STAND (CLIMB ON THE BARS, T-POSE BALANCE, STILL STEER WITH W A S D)\n" +
                 "SWAP FEET CHANGES YOUR STANCE AND STACKS WITH ONE-HANDER / NO-HANDER\n" +
@@ -1007,6 +1018,7 @@ namespace CassPrototype.EditorTools
             pause.guiCustomiseButton = guiCustomiseBtn;
             pause.guiHideButton = guiHideBtn;
             pause.guiHideButtonLabel = guiHideLabel;
+            pause.playFabIdText = accountValue;
 
             // --- CUSTOMISE GUI PANEL (topmost overlay opened from pause SETTINGS) ---
             List<HudCustomiser.HudRow> guiRows = new List<HudCustomiser.HudRow>();
