@@ -641,6 +641,26 @@ namespace CassPrototype.EditorTools
             eco.SetMultiplierCap(CashLevelSystem.DEFAULT_MULTIPLIER_CAP);
             SetField(eco, "<Heat>k__BackingField", 0f);
 
+            // ---- money save: cash/level/xp are written to PlayerPrefs and load back ----
+            eco.ResetProgress();
+            eco.TickRide(1f, 100f / 3.6f, 19.44f, 0f, false, 0f);
+            int savedCash = eco.Cash;
+            int savedLevel = eco.Level;
+            float savedXp = eco.Xp;
+            Check(savedCash == 3 && PlayerPrefs.GetInt("cass.cash", -1) == savedCash &&
+                  PlayerPrefs.GetInt("cass.level", -1) == savedLevel &&
+                  Mathf.Abs(PlayerPrefs.GetFloat("cass.xp", -1f) - savedXp) < 0.01f,
+                "money tick-save writes cash/level/xp to PlayerPrefs cash=" + PlayerPrefs.GetInt("cass.cash", -1) +
+                " level=" + PlayerPrefs.GetInt("cass.level", -1) + " xp=" + PlayerPrefs.GetFloat("cass.xp", -1f).ToString("0.00"));
+            SetField(eco, "<Cash>k__BackingField", 0);
+            SetField(eco, "<Level>k__BackingField", 1);
+            SetField(eco, "<Xp>k__BackingField", 0f);
+            eco.Load();
+            Check(eco.Cash == savedCash && eco.Level == savedLevel && Mathf.Abs(eco.Xp - savedXp) < 0.01f,
+                "money Load restores cash/level/xp cash=" + eco.Cash + " level=" + eco.Level + " xp=" + eco.Xp.ToString("0.00"));
+            eco.ResetProgress();
+            eco.SetMultiplierCap(CashLevelSystem.DEFAULT_MULTIPLIER_CAP);
+
             // ---- audio: scooter + ambience mix follows settings ----
             GameSettings.MasterVolume = 0.80f; GameSettings.AmbienceVolume = 0.60f; GameSettings.ScooterVolume = 0.70f; GameSettings.SfxVolume = 0.80f;
             for (int i = 0; i < 4000; i++) RunOnce(audioUpdate, audio);
@@ -2078,6 +2098,35 @@ namespace CassPrototype.EditorTools
                 Check(maxX < wallX - 0.35f && maxX > wallX - 2.2f, "scooter stops at the building wall maxX=" + maxX.ToString("0.00") + " wallX=" + wallX.ToString("0.00"));
                 Check(sc.CurrentKmh < 3.5f, "wall contact kills scooter speed kmh=" + sc.CurrentKmh.ToString("0.00"));
                 Check(sc.CrashCount == wallCrashesBefore + 1, "hard wall impact above wallCrashSpeed crashes the rider crashes=" + (sc.CrashCount - wallCrashesBefore));
+            }
+
+            // ---- hills / offroad: sloped terrain is ground, not a wall ----
+            {
+                Vector3 hillProbe = new Vector3(450f, 30f, -64f);
+                RaycastHit hillHit;
+                bool hillGround = Physics.Raycast(hillProbe, Vector3.down, out hillHit, 80f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hillGround && hillHit.collider.gameObject.name == "OFFROAD",
+                    "hill test start sits on OFFROAD hit=" + (hillGround ? hillHit.collider.name : "none"));
+                if (hillGround)
+                {
+                    float hillBaseY = hillHit.point.y;
+                    ResetScooterForPolice(hillHit.point, 90f, 15f);
+                    int hillCrashesBefore = sc.CrashCount;
+                    float hillPeakY = hillBaseY;
+                    float maxSurfaceGap = 0f;
+                    for (int i = 0; i < 180; i++)
+                    {
+                        Step(1, new KeyboardState(Key.W));
+                        hillPeakY = Mathf.Max(hillPeakY, sc.GroundHeight);
+                        RaycastHit surfHit;
+                        if (Physics.Raycast(sc.transform.position + Vector3.up * 8f, Vector3.down, out surfHit, 24f, ~0, QueryTriggerInteraction.Ignore))
+                            maxSurfaceGap = Mathf.Max(maxSurfaceGap, Mathf.Abs(sc.GroundHeight - surfHit.point.y));
+                    }
+                    Check(sc.CrashCount == hillCrashesBefore && !sc.IsCrashed,
+                        "scooter rides uphill/downhill offroad without false wall crash crashes=" + (sc.CrashCount - hillCrashesBefore) + " pos=" + sc.transform.position.ToString("0.0"));
+                    Check(hillPeakY > hillBaseY + 1.5f, "scooter climbs the offroad hill peakY=" + hillPeakY.ToString("0.00") + " base=" + hillBaseY.ToString("0.00"));
+                    Check(maxSurfaceGap < 0.35f, "scooter stays planted on offroad slope maxGap=" + maxSurfaceGap.ToString("0.00"));
+                }
             }
 
             // ---- police: solid cars, 45 km/h trigger, detection range, speed matching ----

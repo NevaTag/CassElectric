@@ -17725,6 +17725,7 @@ MonoBehaviour:
   obstacleHeight: 0.8
   obstacleFrontOffset: 1.05
   obstacleSkin: 0.05
+  obstacleMaxNormalY: 0.55
 --- !u!114 &793443576
 MonoBehaviour:
   m_ObjectHideFlags: 0

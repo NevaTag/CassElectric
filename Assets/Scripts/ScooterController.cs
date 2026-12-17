@@ -80,6 +80,9 @@ namespace CassPrototype
         public float obstacleHeight = 0.80f;        // sphere centre above the ride plane (clears kerbs)
         public float obstacleFrontOffset = 1.05f;   // front wheel reach ahead of the rear contact point
         public float obstacleSkin = 0.05f;          // stop this far short of the wall
+        // Surfaces at or below this normal Y (0 = vertical wall, 1 = flat ground) count as
+        // obstacles. Sloped terrain, hills and ramps are ground, not walls.
+        public float obstacleMaxNormalY = 0.55f;
 
         public bool IsMounted { get; set; }
         public float SpeedMps { get; private set; }
@@ -125,6 +128,36 @@ namespace CassPrototype
         bool policeHold;
         bool remountRequested;
         bool trick1Held, trick2Held, feetSwapHeld, trick4Held;
+        readonly RaycastHit[] wallHits = new RaycastHit[16];
+
+        static bool IsGroundMesh(string name)
+        {
+            return name == "OFFROAD" || name == "ROADS" || name == "SIDEWALKS" ||
+                   name == "HIGHWAY" || name == "BRIDGE" || name == "Cube" || name == "RIVER";
+        }
+
+        // Finds the nearest wall-like hit on the swept path. Walkable ground (hills,
+        // offroad slopes, road ramps, kerbs) is ignored so terrain never reads as a wall.
+        bool FindWallHit(Vector3 probe, Vector3 moveDir, float distance, out float hitDistance)
+        {
+            hitDistance = float.MaxValue;
+            bool blocked = false;
+            int count = Physics.SphereCastNonAlloc(probe, obstacleRadius, moveDir, wallHits, distance,
+                obstacleMask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count && i < wallHits.Length; i++)
+            {
+                RaycastHit h = wallHits[i];
+                if (h.collider == null) continue;
+                if (h.normal.y > obstacleMaxNormalY) continue;
+                if (IsGroundMesh(h.collider.gameObject.name)) continue;
+                if (h.distance < hitDistance)
+                {
+                    hitDistance = h.distance;
+                    blocked = true;
+                }
+            }
+            return blocked;
+        }
 
         void Start()
         {
@@ -414,11 +447,10 @@ namespace CassPrototype
             {
                 Vector3 moveDir = fwd * Mathf.Sign(stepDist);
                 Vector3 probe = groundPos + Vector3.up * obstacleHeight + moveDir * obstacleFrontOffset;
-                RaycastHit wallHit;
-                if (Physics.SphereCast(probe, obstacleRadius, moveDir, out wallHit, Mathf.Abs(stepDist) + obstacleSkin,
-                        obstacleMask, QueryTriggerInteraction.Ignore))
+                float wallDistance;
+                if (FindWallHit(probe, moveDir, Mathf.Abs(stepDist) + obstacleSkin, out wallDistance))
                 {
-                    float allowed = Mathf.Max(0f, wallHit.distance - obstacleSkin);
+                    float allowed = Mathf.Max(0f, wallDistance - obstacleSkin);
                     gp = groundPos + moveDir * Mathf.Min(Mathf.Abs(stepDist), allowed);
                     float impact = Mathf.Abs(speed);
                     speed = 0f;
@@ -433,7 +465,13 @@ namespace CassPrototype
             if (hitGround)
             {
                 float targetY = hit.point.y;
-                gp.y = grounded ? Mathf.Lerp(gp.y, targetY, 1f - Mathf.Exp(-groundFollowSpeed * dt)) : targetY;
+                // Follow hills and slopes directly: smoothing the height lagged the bike
+                // under rising terrain at speed (and then it never caught back up).
+                float maxSnap = Mathf.Max(0.4f, Mathf.Abs(stepDist) * 2.5f);
+                if (!grounded || Mathf.Abs(targetY - gp.y) <= maxSnap)
+                    gp.y = targetY;
+                else
+                    gp.y = Mathf.Lerp(gp.y, targetY, 1f - Mathf.Exp(-groundFollowSpeed * dt));
                 verticalVelocity = 0f;
                 grounded = true;
             }
