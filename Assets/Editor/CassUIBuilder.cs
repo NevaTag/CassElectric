@@ -1,0 +1,1053 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+namespace CassPrototype.EditorTools
+{
+    // Builds every canvas: game HUD (speedometer + cash/level/XP + controls hint),
+    // ESC pause menu with SETTINGS / CONTROLS / QUIT tabs, and the loading screen.
+    // All texts use the Gorilla Tag font. Everything is real scene objects so it can
+    // be edited by hand in the Scene view.
+    public static class CassUIBuilder
+    {
+        public static readonly Color Orange = new Color(1f, 0.48f, 0.08f, 1f);
+        public static readonly Color PanelBg = new Color(0.06f, 0.06f, 0.09f, 0.97f);
+        public static readonly Color ButtonGray = new Color(0.20f, 0.20f, 0.26f, 1f);
+        public static readonly Color Dim = new Color(0f, 0f, 0f, 0.74f);
+
+        struct SocialHudRefs
+        {
+            public Button roomButton;
+            public Button chatButton;
+            public Button voiceButton;
+            public Button customiseButton;
+            public Button hideGuiButton;
+        }
+
+        // ---------- helpers ----------
+
+        public static RectTransform NewRect(string name, Transform parent)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            return (RectTransform)go.transform;
+        }
+
+        public static RectTransform Stretch(RectTransform rt, float left, float top, float right, float bottom)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(left, bottom);
+            rt.offsetMax = new Vector2(-right, -top);
+            return rt;
+        }
+
+        public static RectTransform Place(RectTransform rt, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
+        {
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = pivot;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            return rt;
+        }
+
+        public static Image NewImage(string name, Transform parent, Color color)
+        {
+            RectTransform rt = NewRect(name, parent);
+            Image img = rt.gameObject.AddComponent<Image>();
+            img.color = color;
+            img.raycastTarget = false;
+            return img;
+        }
+
+        public static Text NewText(string name, Transform parent, string content, int size, Color color, TextAnchor align, Font font)
+        {
+            RectTransform rt = NewRect(name, parent);
+            Text t = rt.gameObject.AddComponent<Text>();
+            t.font = font;
+            t.text = content;
+            t.fontSize = size;
+            t.color = color;
+            t.alignment = align;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        static Button MakeButton(string name, Transform parent, string label, Font font, int fontSize,
+            Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size, out Text labelText, bool tintTransition)
+        {
+            RectTransform rt = NewRect(name, parent);
+            Place(rt, anchor, pivot, pos, size);
+
+            Image img = rt.gameObject.AddComponent<Image>();
+            img.color = Color.white;
+            img.raycastTarget = true;
+
+            Button btn = rt.gameObject.AddComponent<Button>();
+            btn.targetGraphic = img;
+
+            if (tintTransition)
+            {
+                btn.transition = Selectable.Transition.ColorTint;
+                ColorBlock cb = btn.colors;
+                cb.normalColor = ButtonGray;
+                cb.highlightedColor = new Color(0.32f, 0.32f, 0.40f, 1f);
+                cb.pressedColor = new Color(0.14f, 0.14f, 0.18f, 1f);
+                cb.selectedColor = ButtonGray;
+                cb.disabledColor = new Color(0.12f, 0.12f, 0.14f, 0.6f);
+                cb.colorMultiplier = 1f;
+                cb.fadeDuration = 0.08f;
+                btn.colors = cb;
+            }
+            else
+            {
+                btn.transition = Selectable.Transition.None;
+                img.color = ButtonGray;
+            }
+
+            labelText = NewText(name + "_LABEL", rt, label, fontSize, Color.white, TextAnchor.MiddleCenter, font);
+            Stretch(labelText.rectTransform, 6f, 4f, 6f, 4f);
+            return btn;
+        }
+
+        static Canvas MakeCanvas(string name, int order, Transform parent = null)
+        {
+            GameObject go = new GameObject(name, typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            if (parent != null) go.transform.SetParent(parent, false);
+            Canvas canvas = go.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = order;
+            CanvasScaler scaler = go.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+            return canvas;
+        }
+
+        public static void BuildEventSystem()
+        {
+            GameObject es = new GameObject("EVENT_SYSTEM");
+            es.AddComponent<EventSystem>();
+            InputSystemUIInputModule module = es.AddComponent<InputSystemUIInputModule>();
+            module.AssignDefaultActions();
+        }
+
+        // A labelled slider row: caption left, value right, slider below.
+        static Slider MakeSettingSlider(string name, string labelText, Transform parent, float x, float rowTop, float width,
+            float min, float max, bool wholeNumbers, float value, Font font, out Text label, out Text valueText)
+        {
+            label = NewText(name + "_LABEL", parent, labelText, 22, Color.white, TextAnchor.MiddleLeft, font);
+            Place(label.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, rowTop), new Vector2(width - 150f, 26f));
+
+            valueText = NewText(name + "_VALUE", parent, "", 22, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(valueText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + width - 150f, rowTop), new Vector2(150f, 26f));
+
+            RectTransform rt = NewRect(name, parent);
+            Place(rt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, rowTop - 30f), new Vector2(width, 26f));
+            Slider slider = rt.gameObject.AddComponent<Slider>();
+
+            Image bg = NewImage("BACKGROUND", rt, new Color(0.16f, 0.16f, 0.20f, 1f));
+            bg.rectTransform.anchorMin = new Vector2(0f, 0.38f);
+            bg.rectTransform.anchorMax = new Vector2(1f, 0.62f);
+            bg.rectTransform.offsetMin = Vector2.zero;
+            bg.rectTransform.offsetMax = Vector2.zero;
+
+            RectTransform handleArea = NewRect("HANDLE_SLIDE_AREA", rt);
+            Stretch(handleArea, 0f, 0f, 0f, 0f);
+
+            Image handleImg = NewImage("HANDLE", handleArea, Orange);
+            handleImg.rectTransform.sizeDelta = new Vector2(22f, 30f);
+            handleImg.raycastTarget = true;
+
+            slider.handleRect = handleImg.rectTransform;
+            slider.targetGraphic = handleImg;
+            slider.direction = Slider.Direction.LeftToRight;
+            slider.minValue = min;
+            slider.maxValue = max;
+            slider.wholeNumbers = wholeNumbers;
+            slider.value = value;
+            return slider;
+        }
+
+        // Dark single-line text field used by the ROOM and CHAT panels.
+        static CassTextField MakeTextField(string name, Transform parent, string placeholderText, int maxLength,
+            bool uppercaseOnly, Font font, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size, out Image bgImage)
+        {
+            RectTransform rt = NewRect(name, parent);
+            Place(rt, anchor, pivot, pos, size);
+
+            bgImage = rt.gameObject.AddComponent<Image>();
+            bgImage.color = new Color(0.13f, 0.13f, 0.17f, 1f);
+            bgImage.raycastTarget = true;
+            rt.gameObject.AddComponent<RectMask2D>();
+
+            Button btn = rt.gameObject.AddComponent<Button>();
+            btn.targetGraphic = bgImage;
+            btn.transition = Selectable.Transition.None;
+
+            Text label = NewText("TEXT", rt, placeholderText, 24, new Color(1f, 1f, 1f, 0.32f), TextAnchor.MiddleLeft, font);
+            label.supportRichText = false;
+            Stretch(label.rectTransform, 14f, 6f, 14f, 6f);
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
+
+            Image caret = NewImage("CARET", rt, Orange);
+            Place(caret.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(3f, 30f));
+
+            CassTextField field = rt.gameObject.AddComponent<CassTextField>();
+            field.textLabel = label;
+            field.caret = caret;
+            field.placeholder = placeholderText;
+            field.maxLength = maxLength;
+            field.uppercaseOnly = uppercaseOnly;
+            field.submitOnEnter = true;
+            btn.onClick.AddListener(() => field.SetFocus(true));
+            return field;
+        }
+
+        // ROOM button -> ROOM panel (custom name + random 4-letter code + player list + leave),
+        // CHAT button -> CHAT panel (log + text field + send), VOICE button -> mute toggle,
+        // CUSTOMISE button -> paint + albedo/metallic finish panel for every scooter part.
+        static SocialHudRefs BuildSocialUI(Canvas canvas, Font font, ScooterController scooter)
+        {
+            Transform root = canvas.transform;
+            Text label;
+
+            // ----- HUD BUTTONS (top-right) -----
+            RectTransform bar = NewRect("SOCIAL_BAR", root);
+            Place(bar, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -24f), new Vector2(906f, 54f));
+
+            Button roomBtn = MakeButton("BTN_ROOM", bar, "ROOM", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(162f, 54f), out label, true);
+            Button chatBtn = MakeButton("BTN_CHAT", bar, "CHAT", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(170f, 0f), new Vector2(162f, 54f), out label, true);
+            Button voiceBtn = MakeButton("BTN_VOICE", bar, "VOICE: ON", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(340f, 0f), new Vector2(180f, 54f), out Text voiceLabel, true);
+            Button customiseBtn = MakeButton("BTN_CUSTOMISE", bar, "CUSTOMISE", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(528f, 0f), new Vector2(200f, 54f), out label, true);
+            Button hideGuiBtn = MakeButton("BTN_HIDE_GUI", bar, "HIDE GUI", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(736f, 0f), new Vector2(170f, 54f), out label, true);
+
+            // ----- ROOM PANEL -----
+            RectTransform room = NewRect("ROOM_PANEL", root);
+            Stretch(room, 0f, 0f, 0f, 0f);
+
+            Image roomDim = NewImage("DIM", room, Dim);
+            Stretch(roomDim.rectTransform, 0f, 0f, 0f, 0f);
+            roomDim.raycastTarget = true;
+
+            Image roomBox = NewImage("PANEL", room, PanelBg);
+            Place(roomBox.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(980f, 700f));
+            roomBox.raycastTarget = true;
+
+            Text roomTitle = NewText("TITLE", roomBox.transform, "ROOM", 56, Color.white, TextAnchor.MiddleCenter, font);
+            Place(roomTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(420f, 70f));
+
+            Button roomClose = MakeButton("ROOM_CLOSE", roomBox.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            Text nameLabel = NewText("ROOM_NAME_LABEL", roomBox.transform, "ROOM NAME", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(nameLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -110f), new Vector2(400f, 26f));
+
+            Image roomFieldBg;
+            CassTextField roomField = MakeTextField("ROOM_INPUT", roomBox.transform, "TYPE A ROOM NAME", CassNetwork.MaxRoomNameLength, true, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -140f), new Vector2(580f, 62f), out roomFieldBg);
+
+            Button customBtn = MakeButton("BTN_CUSTOM_ROOM", roomBox.transform, "CUSTOM ROOM", font, 26,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -140f), new Vector2(296f, 62f), out label, true);
+
+            Button randomBtn = MakeButton("BTN_RANDOM_ROOM", roomBox.transform, "RANDOM ROOM (4 LETTERS)", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -216f), new Vector2(580f, 62f), out label, true);
+
+            Button leaveBtn = MakeButton("BTN_LEAVE_ROOM", roomBox.transform, "LEAVE ROOM", font, 26,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -216f), new Vector2(296f, 62f), out label, true);
+            leaveBtn.interactable = false;
+
+            Text roomStatus = NewText("ROOM_STATUS", roomBox.transform, "OFFLINE", 22, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
+            Place(roomStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -294f), new Vector2(892f, 32f));
+
+            Text roomCode = NewText("ROOM_CODE", roomBox.transform, "ROOM CODE: —", 42, Color.white, TextAnchor.MiddleLeft, font);
+            Place(roomCode.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -334f), new Vector2(892f, 54f));
+
+            Text playersLabel = NewText("PLAYERS_LABEL", roomBox.transform, "PLAYERS", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(playersLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -400f), new Vector2(400f, 26f));
+
+            Text playersText = NewText("ROOM_PLAYERS", roomBox.transform, "NOT IN A ROOM", 24, Color.white, TextAnchor.UpperLeft, font);
+            Place(playersText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -432f), new Vector2(892f, 170f));
+            playersText.lineSpacing = 1.15f;
+
+            Text roomHint = NewText("ROOM_HINT", roomBox.transform, "CUSTOM ROOM JOINS OR CREATES THE EXACT NAME - SHARE THE CODE SO OTHERS CAN JOIN", 16,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(roomHint.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(44f, 16f), new Vector2(892f, 24f));
+
+            // ----- CHAT PANEL -----
+            RectTransform chat = NewRect("CHAT_PANEL", root);
+            Stretch(chat, 0f, 0f, 0f, 0f);
+
+            Image chatDim = NewImage("DIM", chat, Dim);
+            Stretch(chatDim.rectTransform, 0f, 0f, 0f, 0f);
+            chatDim.raycastTarget = true;
+
+            Image chatBox = NewImage("PANEL", chat, PanelBg);
+            Place(chatBox.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(980f, 660f));
+            chatBox.raycastTarget = true;
+
+            Text chatTitle = NewText("TITLE", chatBox.transform, "CHAT", 56, Color.white, TextAnchor.MiddleCenter, font);
+            Place(chatTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(420f, 70f));
+
+            Button chatClose = MakeButton("CHAT_CLOSE", chatBox.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            Image logBg = NewImage("CHAT_LOG_BG", chatBox.transform, new Color(0.09f, 0.09f, 0.12f, 1f));
+            Place(logBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -104f), new Vector2(892f, 392f));
+            logBg.raycastTarget = true;
+            logBg.gameObject.AddComponent<RectMask2D>();
+
+            Text chatLog = NewText("CHAT_LOG", logBg.transform, "", 21, Color.white, TextAnchor.UpperLeft, font);
+            Stretch(chatLog.rectTransform, 14f, 10f, 14f, 10f);
+            chatLog.horizontalOverflow = HorizontalWrapMode.Wrap;
+            chatLog.verticalOverflow = VerticalWrapMode.Truncate;
+            chatLog.lineSpacing = 1.12f;
+
+            Image chatFieldBg;
+            CassTextField chatField = MakeTextField("CHAT_INPUT", chatBox.transform, "TYPE A MESSAGE...", CassNetwork.MaxChatLength, false, font,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -514f), new Vector2(716f, 62f), out chatFieldBg);
+            chatField.textLabel.fontSize = 22;
+
+            Button chatSend = MakeButton("BTN_CHAT_SEND", chatBox.transform, "SEND", font, 26,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(776f, -514f), new Vector2(160f, 62f), out label, true);
+
+            Text chatHint = NewText("CHAT_HINT", chatBox.transform, "CLICK THE BOX TO TYPE - ENTER TO SEND - ESC TO CLOSE", 16,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(chatHint.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(44f, 16f), new Vector2(892f, 24f));
+
+            // ----- CUSTOMISE PANEL -----
+            RectTransform customise = NewRect("CUSTOMISE_PANEL", root);
+            Stretch(customise, 0f, 0f, 0f, 0f);
+
+            Image customiseDim = NewImage("DIM", customise, Dim);
+            Stretch(customiseDim.rectTransform, 0f, 0f, 0f, 0f);
+            customiseDim.raycastTarget = true;
+
+            Image customiseBox = NewImage("PANEL", customise, PanelBg);
+            Place(customiseBox.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(980f, 700f));
+            customiseBox.raycastTarget = true;
+
+            Text customiseTitle = NewText("TITLE", customiseBox.transform, "CUSTOMISE", 56, Color.white, TextAnchor.MiddleCenter, font);
+            Place(customiseTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(520f, 70f));
+
+            Button customiseClose = MakeButton("CUSTOMISE_CLOSE", customiseBox.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            Text customiseHint = NewText("CUSTOMISE_HINT", customiseBox.transform,
+                "RECOLOUR EVERY SCOOTER PART - ALBEDO = DEFAULT PAINT / METALLIC = REFLECTIVE METAL FINISH", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(customiseHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -98f), new Vector2(892f, 24f));
+
+            Text redLabel, redValue, greenLabel, greenValue, blueLabel, blueValue;
+            Slider redSlider = MakeSettingSlider("CUSTOM_RED", "RED", customiseBox.transform, 60f, -148f, 520f,
+                0f, 255f, true, 255f, font, out redLabel, out redValue);
+            Slider greenSlider = MakeSettingSlider("CUSTOM_GREEN", "GREEN", customiseBox.transform, 60f, -228f, 520f,
+                0f, 255f, true, 255f, font, out greenLabel, out greenValue);
+            Slider blueSlider = MakeSettingSlider("CUSTOM_BLUE", "BLUE", customiseBox.transform, 60f, -308f, 520f,
+                0f, 255f, true, 255f, font, out blueLabel, out blueValue);
+
+            Text previewLabel = NewText("PREVIEW_LABEL", customiseBox.transform, "COLOUR PREVIEW", 20,
+                new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(previewLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -148f), new Vector2(300f, 26f));
+
+            Image previewBorder = NewImage("PREVIEW_BORDER", customiseBox.transform, new Color(0.16f, 0.16f, 0.20f, 1f));
+            Place(previewBorder.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -180f), new Vector2(300f, 144f));
+            Image colorPreview = NewImage("COLOR_PREVIEW", previewBorder.transform, Color.white);
+            Stretch(colorPreview.rectTransform, 4f, 4f, 4f, 4f);
+
+            Text colorHex = NewText("COLOR_HEX", customiseBox.transform, "#FFFFFF", 32, Color.white, TextAnchor.MiddleLeft, font);
+            Place(colorHex.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(620f, -336f), new Vector2(300f, 40f));
+
+            Text finishButtonLabel;
+            Button finishBtn = MakeButton("BTN_CUSTOMISE_FINISH", customiseBox.transform, "FINISH: ALBEDO", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(60f, -440f), new Vector2(380f, 64f), out finishButtonLabel, true);
+
+            Text finishHint = NewText("FINISH_HINT", customiseBox.transform,
+                "ALBEDO - DEFAULT PAINTED LOOK\nMETALLIC - REFLECTIVE METAL FINISH", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(finishHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(460f, -440f), new Vector2(460f, 64f));
+            finishHint.lineSpacing = 1.15f;
+
+            Button resetBtn = MakeButton("BTN_CUSTOMISE_RESET", customiseBox.transform, "RESET TO DEFAULT", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(60f, -548f), new Vector2(380f, 56f), out label, true);
+
+            Text customiseStatus = NewText("CUSTOMISE_STATUS", customiseBox.transform, "", 16,
+                new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(customiseStatus.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(460f, -548f), new Vector2(460f, 60f));
+            customiseStatus.lineSpacing = 1.15f;
+
+            ScooterCustomise customiseUi = canvas.gameObject.AddComponent<ScooterCustomise>();
+            customiseUi.scooterRoot = scooter != null ? scooter.transform : null;
+            customiseUi.panel = customise.gameObject;
+            customiseUi.customiseButton = customiseBtn;
+            customiseUi.closeButton = customiseClose;
+            customiseUi.finishButton = finishBtn;
+            customiseUi.finishButtonLabel = finishButtonLabel;
+            customiseUi.resetButton = resetBtn;
+            customiseUi.redSlider = redSlider;
+            customiseUi.greenSlider = greenSlider;
+            customiseUi.blueSlider = blueSlider;
+            customiseUi.redValueText = redValue;
+            customiseUi.greenValueText = greenValue;
+            customiseUi.blueValueText = blueValue;
+            customiseUi.colorPreview = colorPreview;
+            customiseUi.colorHexText = colorHex;
+            customiseUi.statusText = customiseStatus;
+
+            CassNetworkUI ui = canvas.gameObject.AddComponent<CassNetworkUI>();
+            ui.roomButton = roomBtn;
+            ui.chatButton = chatBtn;
+            ui.voiceButton = voiceBtn;
+            ui.voiceButtonLabel = voiceLabel;
+            ui.roomPanel = room.gameObject;
+            ui.roomField = roomField;
+            ui.customRoomButton = customBtn;
+            ui.randomRoomButton = randomBtn;
+            ui.leaveRoomButton = leaveBtn;
+            ui.roomCloseButton = roomClose;
+            ui.roomStatusText = roomStatus;
+            ui.roomCodeText = roomCode;
+            ui.roomPlayersText = playersText;
+            ui.chatPanel = chat.gameObject;
+            ui.chatLogText = chatLog;
+            ui.chatField = chatField;
+            ui.chatSendButton = chatSend;
+            ui.chatCloseButton = chatClose;
+
+            room.gameObject.SetActive(false);
+            chat.gameObject.SetActive(false);
+            customise.gameObject.SetActive(false);
+
+            SocialHudRefs refs = new SocialHudRefs();
+            refs.roomButton = roomBtn;
+            refs.chatButton = chatBtn;
+            refs.voiceButton = voiceBtn;
+            refs.customiseButton = customiseBtn;
+            refs.hideGuiButton = hideGuiBtn;
+            return refs;
+        }
+
+        static RectTransform BuildGuiCustomisePanel(Transform root, Font font,
+            List<HudCustomiser.HudRow> rows, out Button closeButton, out Button doneButton,
+            out Button hideAllButton, out Text hideAllLabel, out Button resetAllButton, out Text statusText)
+        {
+            RectTransform panel = NewRect("GUI_CUSTOMISE_PANEL", root);
+            Stretch(panel, 0f, 0f, 0f, 0f);
+
+            Image dim = NewImage("DIM", panel, Dim);
+            Stretch(dim.rectTransform, 0f, 0f, 0f, 0f);
+            dim.raycastTarget = true;
+
+            Image box = NewImage("PANEL", panel, PanelBg);
+            Place(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1100f, 840f));
+            box.raycastTarget = true;
+
+            Image accent = NewImage("ACCENT", box.transform, Orange);
+            Place(accent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(1100f, 6f));
+
+            Text title = NewText("TITLE", box.transform, "CUSTOMISE GUI", 52, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(620f, 70f));
+
+            closeButton = MakeButton("GUI_CUSTOMISE_CLOSE", box.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out Text label, true);
+
+            Text hint = NewText("GUI_CUSTOMISE_HINT", box.transform,
+                "HIDE, RESIZE AND MOVE EACH HUD BUTTON - CHANGES SAVE AUTOMATICALLY - F1 TOGGLES ALL GUI", 15,
+                new Color(1f, 1f, 1f, 0.55f), TextAnchor.MiddleLeft, font);
+            Place(hint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -94f), new Vector2(980f, 24f));
+
+            string[] headers = { "HUD BUTTON", "HIDE / SHOW", "SIZE", "X OFFSET", "Y OFFSET", "RESET" };
+            float[] headX = { 44f, 240f, 360f, 540f, 728f, 920f };
+            float[] headW = { 190f, 104f, 164f, 172f, 172f, 120f };
+            for (int h = 0; h < headers.Length; h++)
+            {
+                Text col = NewText("GUI_COL_" + h, box.transform, headers[h], 13, new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleCenter, font);
+                Place(col.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(headX[h], -120f), new Vector2(headW[h], 20f));
+            }
+
+            string[] ids =
+            {
+                HudCustomiser.IdRoom, HudCustomiser.IdChat, HudCustomiser.IdVoice, HudCustomiser.IdCustomise, HudCustomiser.IdHideGui,
+                HudCustomiser.IdStats, HudCustomiser.IdSpeedo, HudCustomiser.IdMinimap, HudCustomiser.IdHint
+            };
+            string[] names =
+            {
+                "ROOM BUTTON", "CHAT BUTTON", "VOICE BUTTON", "CUSTOMISE BUTTON", "HIDE GUI BUTTON",
+                "STATS / CASH", "SPEEDOMETER", "MINIMAP", "CONTROLS HINT"
+            };
+
+            for (int i = 0; i < ids.Length; i++)
+            {
+                RectTransform row = NewRect("GUI_ROW_" + ids[i], box.transform);
+                Place(row, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -146f - i * 54f), new Vector2(1100f, 44f));
+
+                Text nameText = NewText("NAME", row, names[i], 19, Color.white, TextAnchor.MiddleLeft, font);
+                Place(nameText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -1f), new Vector2(190f, 42f));
+
+                Text visLabel;
+                Button visBtn = MakeButton("BTN_VISIBLE", row, "HIDE", font, 16,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(240f, 0f), new Vector2(104f, 42f), out visLabel, true);
+
+                Button sizeMinus = MakeButton("BTN_SIZE_MINUS", row, "-", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(360f, 0f), new Vector2(40f, 42f), out label, true);
+                Text sizeValue = NewText("SIZE_VALUE", row, "100%", 17, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleCenter, font);
+                Place(sizeValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(404f, 0f), new Vector2(76f, 42f));
+                Button sizePlus = MakeButton("BTN_SIZE_PLUS", row, "+", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(484f, 0f), new Vector2(40f, 42f), out label, true);
+
+                Button xMinus = MakeButton("BTN_X_MINUS", row, "-", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(540f, 0f), new Vector2(40f, 42f), out label, true);
+                Text xValue = NewText("X_VALUE", row, "+0", 17, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleCenter, font);
+                Place(xValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(584f, 0f), new Vector2(84f, 42f));
+                Button xPlus = MakeButton("BTN_X_PLUS", row, "+", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(672f, 0f), new Vector2(40f, 42f), out label, true);
+
+                Button yMinus = MakeButton("BTN_Y_MINUS", row, "-", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(728f, 0f), new Vector2(40f, 42f), out label, true);
+                Text yValue = NewText("Y_VALUE", row, "+0", 17, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleCenter, font);
+                Place(yValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(772f, 0f), new Vector2(84f, 42f));
+                Button yPlus = MakeButton("BTN_Y_PLUS", row, "+", font, 22,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(860f, 0f), new Vector2(40f, 42f), out label, true);
+
+                Button resetBtn = MakeButton("BTN_RESET", row, "RESET", font, 16,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(920f, 0f), new Vector2(120f, 42f), out label, true);
+
+                HudCustomiser.HudRow rowRefs = new HudCustomiser.HudRow();
+                rowRefs.id = ids[i];
+                rowRefs.visibleButton = visBtn;
+                rowRefs.visibleLabel = visLabel;
+                rowRefs.sizeMinusButton = sizeMinus;
+                rowRefs.sizePlusButton = sizePlus;
+                rowRefs.sizeValueText = sizeValue;
+                rowRefs.xMinusButton = xMinus;
+                rowRefs.xPlusButton = xPlus;
+                rowRefs.xValueText = xValue;
+                rowRefs.yMinusButton = yMinus;
+                rowRefs.yPlusButton = yPlus;
+                rowRefs.yValueText = yValue;
+                rowRefs.resetButton = resetBtn;
+                rows.Add(rowRefs);
+            }
+
+            statusText = NewText("GUI_CUSTOMISE_STATUS", box.transform, "HIDE, RESIZE AND MOVE EACH HUD BUTTON - CHANGES SAVE AUTOMATICALLY - F1 TOGGLES ALL GUI",
+                14, new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(statusText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -700f), new Vector2(400f, 46f));
+            statusText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            statusText.lineSpacing = 1.1f;
+
+            hideAllButton = MakeButton("BTN_GUI_HIDE_ALL", box.transform, "HIDE ALL GUI", font, 18,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(452f, -704f), new Vector2(196f, 46f), out hideAllLabel, true);
+            resetAllButton = MakeButton("BTN_GUI_RESET_ALL", box.transform, "RESET ALL", font, 18,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(658f, -704f), new Vector2(170f, 46f), out label, true);
+            doneButton = MakeButton("BTN_GUI_DONE", box.transform, "DONE", font, 20,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(838f, -704f), new Vector2(218f, 46f), out label, true);
+            return panel;
+        }
+
+        // ---------- game HUD + pause menu ----------
+
+        public static PauseMenu BuildGameCanvas(Font font, ScooterController scooter, CashLevelSystem economy = null, Transform parent = null)
+        {
+            Canvas canvas = MakeCanvas("HUD_CANVAS", 10, parent);
+            Transform root = canvas.transform;
+
+            // ----- CASH / MULTIPLIER / LEVEL / XP (top-left) -----
+            RectTransform stats = NewRect("STATS_PANEL", root);
+            Place(stats, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(480f, 176f));
+
+            Image statsBg = NewImage("BG", stats, new Color(0.03f, 0.03f, 0.05f, 0.72f));
+            Stretch(statsBg.rectTransform, 0f, 0f, 0f, 0f);
+
+            Image statsAccent = NewImage("ACCENT", stats, Orange);
+            Place(statsAccent.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(6f, 176f));
+
+            Text cashLabel = NewText("CASH_LABEL", stats, "CASH", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(cashLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -12f), new Vector2(220f, 24f));
+
+            Text cashValue = NewText("CASH_VALUE", stats, "$0", 44, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
+            Place(cashValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -32f), new Vector2(260f, 52f));
+
+            Text levelLabel = NewText("LEVEL_LABEL", stats, "LEVEL", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(levelLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -96f), new Vector2(92f, 24f));
+
+            Text levelValue = NewText("LEVEL_VALUE", stats, "1", 34, Color.white, TextAnchor.MiddleLeft, font);
+            Place(levelValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(104f, -90f), new Vector2(160f, 40f));
+
+            Text multLabel = NewText("MULT_LABEL", stats, "MULTIPLIER", 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(multLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -12f), new Vector2(176f, 24f));
+
+            Text multValue = NewText("MULT_VALUE", stats, "x1.0", 36, new Color(1f, 0.92f, 0.55f, 1f), TextAnchor.MiddleLeft, font);
+            Place(multValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -32f), new Vector2(176f, 46f));
+
+            Image multBarBg = NewImage("MULT_BAR_BG", stats, new Color(0.15f, 0.15f, 0.19f, 1f));
+            Place(multBarBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -86f), new Vector2(164f, 14f));
+
+            Image multBarFill = NewImage("MULT_BAR_FILL", multBarBg.transform, Orange);
+            Stretch(multBarFill.rectTransform, 2f, 2f, 2f, 2f);
+            multBarFill.type = Image.Type.Filled;
+            multBarFill.fillMethod = Image.FillMethod.Horizontal;
+            multBarFill.fillAmount = 0f;
+
+            Text multHint = NewText("MULT_HINT", stats, "WHEELIE + TRICKS CHARGE IT", 13, new Color(1f, 1f, 1f, 0.55f), TextAnchor.MiddleLeft, font);
+            Place(multHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(292f, -105f), new Vector2(176f, 20f));
+
+            Image xpBarBg = NewImage("XP_BAR_BG", stats, new Color(0.15f, 0.15f, 0.19f, 1f));
+            Place(xpBarBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -138f), new Vector2(436f, 18f));
+
+            Image xpBarFill = NewImage("XP_BAR_FILL", xpBarBg.transform, new Color(0.35f, 0.9f, 0.45f, 1f));
+            Stretch(xpBarFill.rectTransform, 2f, 2f, 2f, 2f);
+            xpBarFill.type = Image.Type.Filled;
+            xpBarFill.fillMethod = Image.FillMethod.Horizontal;
+            xpBarFill.fillAmount = 0f;
+
+            Text xpText = NewText("XP_TEXT", stats, "XP  0 / 100", 15, Color.white, TextAnchor.MiddleCenter, font);
+            Place(xpText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -137f), new Vector2(436f, 20f));
+
+            // ----- CENTRE POPUP (BIG TRICKS / LEVEL UP / LOOPED OUT) -----
+            Text popupText = NewText("POPUP_TEXT", root, "", 46, new Color(1f, 1f, 1f, 0f), TextAnchor.MiddleCenter, font);
+            Place(popupText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(1100f, 80f));
+            Shadow popupShadow = popupText.gameObject.AddComponent<Shadow>();
+            popupShadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            popupShadow.effectDistance = new Vector2(3f, -3f);
+
+            HUDStatsUI statsUi = canvas.gameObject.AddComponent<HUDStatsUI>();
+            statsUi.economy = economy;
+            statsUi.cashText = cashValue;
+            statsUi.multiplierText = multValue;
+            statsUi.levelText = levelValue;
+            statsUi.xpText = xpText;
+            statsUi.multiplierBar = multBarFill;
+            statsUi.xpBar = xpBarFill;
+            statsUi.popupText = popupText;
+
+            // ----- SPEEDOMETER (own child object, drag it anywhere) -----
+            RectTransform speedo = NewRect("SPEEDOMETER", root);
+            Place(speedo, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 36f), new Vector2(380f, 186f));
+            speedo.gameObject.AddComponent<SpeedometerUI>();
+
+            Image bg = NewImage("BG", speedo, new Color(0.03f, 0.03f, 0.05f, 0.72f));
+            Stretch(bg.rectTransform, 0f, 0f, 0f, 0f);
+
+            Image accent = NewImage("ACCENT", speedo, Orange);
+            Place(accent.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(6f, 186f));
+
+            Text maxText = NewText("MAX_SPEED", speedo, "MAX 70 KM/H", 18, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
+            Place(maxText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(20f, -14f), new Vector2(280f, 26f));
+
+            Text valueText = NewText("SPEED_VALUE", speedo, "0", 96, Color.white, TextAnchor.MiddleRight, font);
+            Place(valueText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -34f), new Vector2(280f, 104f));
+
+            Text unitText = NewText("SPEED_UNIT", speedo, "KM/H", 22, new Color(1f, 1f, 1f, 0.8f), TextAnchor.MiddleRight, font);
+            Place(unitText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -12f), new Vector2(160f, 26f));
+
+            Image bar = NewImage("SPEED_BAR", speedo, Orange);
+            Place(bar.rectTransform, new Vector2(0f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 12f), new Vector2(-28f, 12f));
+            bar.rectTransform.anchorMin = new Vector2(0f, 0f);
+            bar.rectTransform.anchorMax = new Vector2(1f, 0f);
+            bar.type = Image.Type.Filled;
+            bar.fillMethod = Image.FillMethod.Horizontal;
+            bar.fillAmount = 0f;
+
+            SpeedometerUI speedoUi = speedo.GetComponent<SpeedometerUI>();
+            speedoUi.scooter = scooter;
+            speedoUi.speedValueText = valueText;
+            speedoUi.speedUnitText = unitText;
+            speedoUi.maxSpeedText = maxText;
+            speedoUi.speedBar = bar;
+
+            // ----- CONTROLS HINT -----
+            Text hint = NewText("CONTROLS_HINT", root,
+                "E - MOUNT   W A S D - RIDE / STEER   SHIFT + W - WHEELIE   S - DROP FRONT   1-4 - TRICKS   ALT - FREE MOUSE   V - THIRD PERSON   ESC - MENU",
+                17, new Color(1f, 1f, 1f, 0.72f), TextAnchor.MiddleLeft, font);
+            Place(hint.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(28f, 22f), new Vector2(1800f, 30f));
+
+            // ----- ROOM / CHAT / VOICE / CUSTOMISE (HUD buttons + panels; built before PAUSE MENU so pause sits on top) -----
+            SocialHudRefs social = BuildSocialUI(canvas, font, scooter);
+
+            // ----- CITY MAP (bottom-left; inserted ahead of the social panels) -----
+            CassMinimapBuilder.BuildInto(canvas.transform, font);
+
+            // ----- PAUSE MENU (hidden by default) -----
+            RectTransform pm = NewRect("PAUSE_MENU", root);
+            Stretch(pm, 0f, 0f, 0f, 0f);
+
+            Image dim = NewImage("DIM", pm, Dim);
+            Stretch(dim.rectTransform, 0f, 0f, 0f, 0f);
+            dim.raycastTarget = true;
+
+            Image panel = NewImage("PANEL", pm, PanelBg);
+            Place(panel.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1360f, 880f));
+            panel.raycastTarget = true;
+
+            Image panelAccent = NewImage("ACCENT", panel.transform, Orange);
+            Place(panelAccent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(1360f, 6f));
+
+            Text title = NewText("TITLE", panel.transform, "PAUSED", 72, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(620f, 88f));
+
+            Text label;
+            Button settingsTab = MakeButton("TAB_SETTINGS", panel.transform, "SETTINGS", font, 28,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-350f, -134f), new Vector2(320f, 64f), out label, true);
+            Button controlsTab = MakeButton("TAB_CONTROLS", panel.transform, "CONTROLS", font, 28,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -134f), new Vector2(320f, 64f), out label, true);
+            Button quitTab = MakeButton("TAB_QUIT", panel.transform, "QUIT", font, 28,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(350f, -134f), new Vector2(320f, 64f), out label, true);
+
+            // --- SETTINGS PANEL ---
+            // Wide 1248 x 614 content area under the tabs, laid out in three 384 px columns:
+            //   top row - theme (DAY / WINTER / NIGHT) across the full width
+            //   left    - drive: max speed, acceleration, braking
+            //   mid     - rider height + police difficulty (OFF / EASY / MEDIUM / HARD)
+            //   right   - sound volumes (MASTER / AMBIENCE / SCOOTER / SOUND FX)
+            RectTransform settings = NewRect("SETTINGS_PANEL", panel.transform);
+            Stretch(settings, 56f, 222f, 56f, 44f);
+
+            const float colLeft = 14f;
+            const float colMid = 432f;
+            const float colRight = 850f;
+            const float colWidth = 384f;
+
+            Text themeLabel = NewText("THEME_LABEL", settings, "THEME", 26, Color.white, TextAnchor.MiddleLeft, font);
+            Place(themeLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colLeft, -2f), new Vector2(340f, 30f));
+
+            Button dayBtn = MakeButton("BTN_DAY", settings, "DAY", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colLeft, -42f), new Vector2(colWidth, 52f), out label, false);
+            Button winterBtn = MakeButton("BTN_WINTER", settings, "WINTER", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -42f), new Vector2(colWidth, 52f), out label, false);
+            Button nightBtn = MakeButton("BTN_NIGHT", settings, "NIGHT", font, 24,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colRight, -42f), new Vector2(colWidth, 52f), out label, false);
+
+            Text speedLabel, speedValue, heightLabel, heightValue;
+            Text accelLabel, accelValue, brakeLabel, brakeValue;
+            Text masterLabel, masterValue, ambienceLabel, ambienceValue, scooterLabel, scooterValue, sfxLabel, sfxValue;
+
+            // Left column: drive feel.
+            Slider slider = MakeSettingSlider("SPEED_SLIDER", "MAX SPEED", settings, colLeft, -118f, colWidth,
+                GameSettings.MIN_SPEED_KMH, GameSettings.MAX_SPEED_KMH, true, GameSettings.MaxSpeedKmh, font,
+                out speedLabel, out speedValue);
+            speedValue.text = Mathf.RoundToInt(GameSettings.MaxSpeedKmh) + " KM/H";
+
+            Slider accelSlider = MakeSettingSlider("ACCEL_SLIDER", "ACCELERATION", settings, colLeft, -202f, colWidth,
+                GameSettings.MIN_DRIVE, GameSettings.MAX_DRIVE, true, GameSettings.AccelerationSetting, font,
+                out accelLabel, out accelValue);
+            accelValue.text = Mathf.RoundToInt(GameSettings.AccelerationSetting).ToString();
+
+            Slider brakeSlider = MakeSettingSlider("BRAKE_SLIDER", "BRAKING", settings, colLeft, -286f, colWidth,
+                GameSettings.MIN_DRIVE, GameSettings.MAX_DRIVE, true, GameSettings.BrakingSetting, font,
+                out brakeLabel, out brakeValue);
+            brakeValue.text = Mathf.RoundToInt(GameSettings.BrakingSetting).ToString();
+
+            Text driveHint = NewText("DRIVE_HINT", settings, "40 = DEFAULT   70 = STOCK FEEL   10 = SLOWEST", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(driveHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colLeft, -372f), new Vector2(colWidth, 24f));
+
+            // Middle column: rider height, then police difficulty.
+            Slider heightSlider = MakeSettingSlider("HEIGHT_SLIDER", "PLAYER HEIGHT", settings, colMid, -118f, colWidth,
+                GameSettings.MIN_HEIGHT_M, GameSettings.MAX_HEIGHT_M, false, GameSettings.PlayerHeight, font,
+                out heightLabel, out heightValue);
+            heightValue.text = GameSettings.PlayerHeight.ToString("0.00") + " M";
+
+            Text heightHint = NewText("HEIGHT_HINT", settings, "SCALES RIDER, EYE LEVEL AND HITBOX", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(heightHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -152f), new Vector2(colWidth, 24f));
+
+            Text policeLabel = NewText("POLICE_LABEL", settings, "POLICE", 26, Color.white, TextAnchor.MiddleLeft, font);
+            Place(policeLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -206f), new Vector2(220f, 30f));
+
+            Text policeModeValue = NewText("POLICE_VALUE", settings, GameSettings.PoliceModeLabel(GameSettings.PoliceMode), 24,
+                new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(policeModeValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + colWidth - 120f, -206f), new Vector2(120f, 30f));
+
+            Button policeOffBtn = MakeButton("BTN_POLICE_OFF", settings, "OFF", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -244f), new Vector2(186f, 50f), out label, false);
+            Button policeEasyBtn = MakeButton("BTN_POLICE_EASY", settings, "EASY", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + 198f, -244f), new Vector2(186f, 50f), out label, false);
+            Button policeMediumBtn = MakeButton("BTN_POLICE_MEDIUM", settings, "MEDIUM", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -304f), new Vector2(186f, 50f), out label, false);
+            Button policeHardBtn = MakeButton("BTN_POLICE_HARD", settings, "HARD", font, 22,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + 198f, -304f), new Vector2(186f, 50f), out label, false);
+
+            Text policeHint = NewText("POLICE_HINT", settings,
+                "OFF - NO COPS\nEASY 50   MEDIUM 80   HARD 120 KM/H CAPS + ROADBLOCKS\nCHASES 45+ KM/H - CAR TOUCH CRASHES - 3S TO GET BACK ON OR -$1,000", 13,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.UpperLeft, font);
+            Place(policeHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -368f), new Vector2(colWidth, 62f));
+            policeHint.lineSpacing = 1.1f;
+
+            // Right column: sound volumes (0 - 100%).
+            Slider masterSlider = MakeSettingSlider("SLIDER_MASTER", "MASTER VOLUME", settings, colRight, -118f, colWidth,
+                0f, 100f, true, Mathf.Round(GameSettings.MasterVolume * 100f), font, out masterLabel, out masterValue);
+            Slider ambienceSlider = MakeSettingSlider("SLIDER_AMBIENCE", "AMBIENCE", settings, colRight, -202f, colWidth,
+                0f, 100f, true, Mathf.Round(GameSettings.AmbienceVolume * 100f), font, out ambienceLabel, out ambienceValue);
+            Slider scooterSlider = MakeSettingSlider("SLIDER_SCOOTER", "SCOOTER SOUNDS", settings, colRight, -286f, colWidth,
+                0f, 100f, true, Mathf.Round(GameSettings.ScooterVolume * 100f), font, out scooterLabel, out scooterValue);
+            Slider sfxSlider = MakeSettingSlider("SLIDER_SFX", "SOUND FX", settings, colRight, -370f, colWidth,
+                0f, 100f, true, Mathf.Round(GameSettings.SfxVolume * 100f), font, out sfxLabel, out sfxValue);
+
+            Text soundHint = NewText("SOUND_HINT", settings, "ALL VOLUMES SAVE AUTOMATICALLY", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(soundHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colRight, -456f), new Vector2(colWidth, 24f));
+
+            // Right column bottom: CUSTOMISE GUI panel + HIDE GUI quick toggle.
+            Button guiCustomiseBtn = MakeButton("BTN_GUI_CUSTOMISE", settings, "CUSTOMISE GUI", font, 20,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colRight, -492f), new Vector2(colWidth, 52f), out label, true);
+            Button guiHideBtn = MakeButton("BTN_GUI_HIDE", settings, "HIDE GUI", font, 20,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colRight, -552f), new Vector2(colWidth, 46f), out Text guiHideLabel, true);
+
+            masterValue.text = Mathf.RoundToInt(GameSettings.MasterVolume * 100f) + "%";
+            ambienceValue.text = Mathf.RoundToInt(GameSettings.AmbienceVolume * 100f) + "%";
+            scooterValue.text = Mathf.RoundToInt(GameSettings.ScooterVolume * 100f) + "%";
+            sfxValue.text = Mathf.RoundToInt(GameSettings.SfxVolume * 100f) + "%";
+
+            // --- CONTROLS PANEL ---
+            RectTransform controls = NewRect("CONTROLS_PANEL", panel.transform);
+            Stretch(controls, 56f, 222f, 56f, 44f);
+            Text controlsText = NewText("CONTROLS_TEXT", controls,
+                "W A S D - MOVE / DRIVE / STEER / BRAKE\n" +
+                "SHIFT + W - WHEELIE LIFT - ONCE LIFTED, HOLD W ALONE TO KEEP IT UP\n" +
+                "S - REAR BRAKE, SLAMS THE FRONT DOWN\n" +
+                "LOOP-OVER: PAST THE BALANCE POINT THE BIKE FLIPS AND YOU CRASH\n" +
+                "CRASHES CUT THE MULTIPLIER AND LOCK CONTROLS BRIEFLY - HARD WALL HITS CRASH TOO\n" +
+                "POLICE ONLY CHASE ABOVE 45 KM/H - A POLICE CAR TOUCHING YOU CRASHES YOU\n" +
+                "CRASHED WITH COPS ON YOU? GET BACK ON WITH W WITHIN 3 SECONDS OR LOSE $1,000\n" +
+                "E - MOUNT / DISMOUNT SCOOTER\n" +
+                "V - TOGGLE THIRD PERSON / FIRST PERSON\n" +
+                "ALT - FREE MOUSE FOR CHAT / ROOMS - PRESS AGAIN TO LOOK\n" +
+                "1 - ONE-HANDER (2.2x CAP)   2 - NO-HANDER (2.5x CAP)   3 - SWAP FEET (STANCE)\n" +
+                "4 - HANDLEBAR STAND (CLIMB ON THE BARS, T-POSE BALANCE, STILL STEER WITH W A S D)\n" +
+                "SWAP FEET CHANGES YOUR STANCE AND STACKS WITH ONE-HANDER / NO-HANDER\n" +
+                "PAY: 10 KM/H = $0.50/S, 100 KM/H = $3/S, FLAT ABOVE - WHEELIE MULTIPLIER ON TOP\n" +
+                "TRICKS + WHEELIES CHARGE THE MULTIPLIER AND XP - IT CAPS AT 2.0x BASE\n" +
+                "ESC - PAUSE MENU (THEME, SPEED, ACCEL, BRAKING, POLICE, HEIGHT, VOLUMES)",
+                26, Color.white, TextAnchor.UpperLeft, font);
+            Stretch(controlsText.rectTransform, 8f, 8f, 8f, 8f);
+            controlsText.lineSpacing = 1.22f;
+
+            // --- QUIT PANEL ---
+            RectTransform quit = NewRect("QUIT_PANEL", panel.transform);
+            Stretch(quit, 56f, 222f, 56f, 44f);
+            Button resumeBtn = MakeButton("BTN_RESUME", quit, "RESUME", font, 34,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 80f), new Vector2(440f, 84f), out label, true);
+            Button quitBtn = MakeButton("BTN_QUITGAME", quit, "QUIT GAME", font, 34,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -60f), new Vector2(440f, 84f), out label, true);
+
+            // --- SIDEBAR: CREDITS + hidable UPDATE LOG beside the main pause panel ---
+            RectTransform sidebar = NewRect("PAUSE_SIDEBAR", pm);
+            Place(sidebar, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(252f, 880f));
+
+            Image sidebarBg = NewImage("BG", sidebar, PanelBg);
+            Stretch(sidebarBg.rectTransform, 0f, 0f, 0f, 0f);
+            sidebarBg.raycastTarget = true;
+
+            Image sidebarAccent = NewImage("ACCENT", sidebar, Orange);
+            Place(sidebarAccent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(252f, 6f));
+
+            Text creditsHeader = NewText("CREDITS_HEADER", sidebar, "CREDITS", 24, Orange, TextAnchor.MiddleLeft, font);
+            Place(creditsHeader.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -22f), new Vector2(220f, 30f));
+
+            Text creditsText = NewText("CREDITS_TEXT", sidebar, "CASS - DEVELOPER AND OWNER", 22, Color.white, TextAnchor.UpperLeft, font);
+            Place(creditsText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -58f), new Vector2(220f, 78f));
+            creditsText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            creditsText.lineSpacing = 1.05f;
+
+            Image sidebarRule = NewImage("RULE", sidebar, new Color(1f, 1f, 1f, 0.14f));
+            Place(sidebarRule.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -150f), new Vector2(220f, 2f));
+
+            Text updateHeader = NewText("UPDATE_LOG_HEADER", sidebar, "UPDATE LOG", 24, Orange, TextAnchor.MiddleLeft, font);
+            Place(updateHeader.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -170f), new Vector2(150f, 30f));
+
+            Button updateToggleBtn = MakeButton("BTN_UPDATE_TOGGLE", sidebar, "HIDE", font, 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(166f, -166f), new Vector2(70f, 34f), out Text updateToggleLabel, true);
+
+            RectTransform updateBody = NewRect("UPDATE_LOG_BODY", sidebar);
+            Place(updateBody, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -208f), new Vector2(220f, 640f));
+
+            Text updatesText = NewText("UPDATES_TEXT", updateBody,
+                "v0.5 - ROAD & MAP UPDATE\n" +
+                "- REALLY LONG STRAIGHT HIGHWAY EAST\n" +
+                "- HAIRPIN TURN REJOINS THE TOWN\n" +
+                "- BUMPY OFF-ROAD HILLS + JUMPS\n" +
+                "- ALL TOWN ROADS WIDENED\n" +
+                "- NEXT UP: SURRON'S, PITBIKES, MORE E-SCOOTERS\n\n" +
+                "v0.4 - CUSTOMISE + ROOMS\n" +
+                "- SCOOTER COLOUR + METALLIC FINISH\n" +
+                "- ROOM CHAT, VOICE + CLOUD PROGRESS\n\n" +
+                "v0.3 - POLICE + TRICKS\n" +
+                "- WHEELIES, TRICKS, HANDLEBAR STAND\n" +
+                "- POLICE CHASES + FINES\n\n" +
+                "v0.2 - ECONOMY + STUNTS\n" +
+                "- SPEED PAYOUT + WHEELIE MULTIPLIER\n" +
+                "- CITY MAP + LOADING SCREEN",
+                13, new Color(1f, 1f, 1f, 0.86f), TextAnchor.UpperLeft, font);
+            Place(updatesText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(220f, 420f));
+            updatesText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            updatesText.lineSpacing = 1.08f;
+
+            Text comingTitle = NewText("COMING_SOON_TITLE", updateBody, "COMING SOON", 20, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
+            Place(comingTitle.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -448f), new Vector2(220f, 28f));
+
+            Text comingSoonText = NewText("COMING_SOON_TEXT", updateBody, "SURRON'S, PITBIKES,\nMORE E-SCOOTERS", 21, Color.white, TextAnchor.UpperLeft, font);
+            Place(comingSoonText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -482f), new Vector2(220f, 82f));
+            comingSoonText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            comingSoonText.lineSpacing = 1.18f;
+
+            Text sidebarFooter = NewText("SIDEBAR_FOOTER", sidebar, "PLAYER SETTINGS SAVE AUTOMATICALLY", 11,
+                new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleCenter, font);
+            Place(sidebarFooter.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(228f, 20f));
+
+            // --- PauseMenu component lives on the always-active canvas; menuRoot starts hidden ---
+            PauseMenu pause = canvas.gameObject.AddComponent<PauseMenu>();
+            pause.menuRoot = pm.gameObject;
+            pause.settingsTab = settingsTab;
+            pause.controlsTab = controlsTab;
+            pause.quitTab = quitTab;
+            pause.settingsPanel = settings.gameObject;
+            pause.controlsPanel = controls.gameObject;
+            pause.quitPanel = quit.gameObject;
+            pause.dayButton = dayBtn;
+            pause.winterButton = winterBtn;
+            pause.nightButton = nightBtn;
+            pause.dayImage = dayBtn.targetGraphic as Image;
+            pause.winterImage = winterBtn.targetGraphic as Image;
+            pause.nightImage = nightBtn.targetGraphic as Image;
+            pause.selectedColor = Orange;
+            pause.normalColor = ButtonGray;
+            pause.speedSlider = slider;
+            pause.speedValueText = speedValue;
+            pause.accelSlider = accelSlider;
+            pause.accelValueText = accelValue;
+            pause.brakeSlider = brakeSlider;
+            pause.brakeValueText = brakeValue;
+            pause.policeOffButton = policeOffBtn;
+            pause.policeEasyButton = policeEasyBtn;
+            pause.policeMediumButton = policeMediumBtn;
+            pause.policeHardButton = policeHardBtn;
+            pause.policeOffImage = policeOffBtn.targetGraphic as Image;
+            pause.policeEasyImage = policeEasyBtn.targetGraphic as Image;
+            pause.policeMediumImage = policeMediumBtn.targetGraphic as Image;
+            pause.policeHardImage = policeHardBtn.targetGraphic as Image;
+            pause.policeModeText = policeModeValue;
+            pause.heightSlider = heightSlider;
+            pause.heightValueText = heightValue;
+            pause.masterSlider = masterSlider;
+            pause.masterValueText = masterValue;
+            pause.ambienceSlider = ambienceSlider;
+            pause.ambienceValueText = ambienceValue;
+            pause.scooterSlider = scooterSlider;
+            pause.scooterValueText = scooterValue;
+            pause.sfxSlider = sfxSlider;
+            pause.sfxValueText = sfxValue;
+            pause.resumeButton = resumeBtn;
+            pause.quitButton = quitBtn;
+            pause.sidebarRoot = sidebar.gameObject;
+            pause.creditsText = creditsText;
+            pause.updateLogBody = updateBody.gameObject;
+            pause.updateLogToggleButton = updateToggleBtn;
+            pause.updateLogToggleLabel = updateToggleLabel;
+            pause.updateLogText = updatesText;
+            pause.comingSoonText = comingSoonText;
+            pause.guiCustomiseButton = guiCustomiseBtn;
+            pause.guiHideButton = guiHideBtn;
+            pause.guiHideButtonLabel = guiHideLabel;
+
+            // --- CUSTOMISE GUI PANEL (topmost overlay opened from pause SETTINGS) ---
+            List<HudCustomiser.HudRow> guiRows = new List<HudCustomiser.HudRow>();
+            Button guiCloseBtn, guiDoneBtn, guiHideAllBtn, guiResetAllBtn;
+            Text guiHideAllLabel, guiStatusText;
+            RectTransform guiCustomise = BuildGuiCustomisePanel(root, font, guiRows,
+                out guiCloseBtn, out guiDoneBtn, out guiHideAllBtn, out guiHideAllLabel, out guiResetAllBtn, out guiStatusText);
+
+            HudCustomiser hudCustom = canvas.gameObject.AddComponent<HudCustomiser>();
+            List<HudCustomiser.HudItem> hudItems = new List<HudCustomiser.HudItem>();
+            hudItems.Add(MakeHudItem(HudCustomiser.IdRoom, "ROOM", social.roomButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdChat, "CHAT", social.chatButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdVoice, "VOICE", social.voiceButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdCustomise, "CUSTOMISE", social.customiseButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdHideGui, "HIDE GUI", social.hideGuiButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdStats, "STATS", stats));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdSpeedo, "SPEEDOMETER", speedo));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdMinimap, "MINIMAP", root.Find("MINIMAP") as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdHint, "CONTROLS HINT", hint.rectTransform));
+            hudCustom.items = hudItems;
+            hudCustom.hudHideButton = social.hideGuiButton;
+            hudCustom.panel = guiCustomise.gameObject;
+            hudCustom.panelCloseButton = guiCloseBtn;
+            hudCustom.panelDoneButton = guiDoneBtn;
+            hudCustom.panelHideAllButton = guiHideAllBtn;
+            hudCustom.panelHideAllLabel = guiHideAllLabel;
+            hudCustom.panelResetAllButton = guiResetAllBtn;
+            hudCustom.panelStatusText = guiStatusText;
+            hudCustom.rows = guiRows;
+            guiCustomise.gameObject.SetActive(false);
+
+            pm.gameObject.SetActive(false);
+            return pause;
+        }
+
+        static HudCustomiser.HudItem MakeHudItem(string id, string displayName, RectTransform target)
+        {
+            HudCustomiser.HudItem item = new HudCustomiser.HudItem();
+            item.id = id;
+            item.displayName = displayName;
+            item.target = target;
+            return item;
+        }
+
+        // ---------- loading scene ----------
+
+        public static LoadingScreen BuildLoadingCanvas(Font font)
+        {
+            Canvas canvas = MakeCanvas("LOADING_CANVAS", 10);
+            Transform root = canvas.transform;
+
+            Image bg = NewImage("BG", root, new Color(0.02f, 0.02f, 0.03f, 1f));
+            Stretch(bg.rectTransform, 0f, 0f, 0f, 0f);
+            bg.raycastTarget = true;
+
+            Text title = NewText("TITLE", root, "CASS'S PROTOTYPE", 120, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(1600f, 150f));
+
+            Image accent = NewImage("ACCENT", root, Orange);
+            Place(accent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -306f), new Vector2(460f, 8f));
+
+            Text subtitle = NewText("SUBTITLE", root, "SCOOTER PROTOTYPE BUILD", 26, new Color(1f, 1f, 1f, 0.55f), TextAnchor.MiddleCenter, font);
+            Place(subtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -336f), new Vector2(800f, 34f));
+
+            Image barBg = NewImage("BAR_BG", root, new Color(0.14f, 0.14f, 0.18f, 1f));
+            Place(barBg.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 216f), new Vector2(1100f, 34f));
+
+            Image fill = NewImage("BAR_FILL", barBg.transform, Orange);
+            Stretch(fill.rectTransform, 4f, 4f, 4f, 4f);
+            fill.type = Image.Type.Filled;
+            fill.fillMethod = Image.FillMethod.Horizontal;
+            fill.fillAmount = 0f;
+
+            Text percent = NewText("PERCENT", root, "0%", 28, Color.white, TextAnchor.MiddleCenter, font);
+            Place(percent.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 262f), new Vector2(200f, 36f));
+
+            Text tip = NewText("TIP", root, "TIP: PRESS E NEXT TO THE SCOOTER TO RIDE IT.", 22, new Color(1f, 1f, 1f, 0.75f), TextAnchor.MiddleCenter, font);
+            Place(tip.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 334f), new Vector2(1600f, 40f));
+
+            LoadingScreen ls = canvas.gameObject.AddComponent<LoadingScreen>();
+            ls.titleText = title;
+            ls.tipText = tip;
+            ls.percentText = percent;
+            ls.fillBar = fill;
+            ls.title = "CASS'S PROTOTYPE";
+            ls.gameScene = "SampleScene";
+            ls.duration = 7f;
+            ls.holdAtFull = 0.35f;
+            return ls;
+        }
+    }
+}

@@ -1,0 +1,1110 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using ExitGames.Client.Photon;
+using Photon.Pun;
+using Photon.Realtime;
+using Photon.Voice.PUN;
+using Photon.Voice.Unity;
+using PlayFab;
+using PlayFab.ClientModels;
+using UnityEngine;
+using Hashtable = ExitGames.Client.Photon.Hashtable;
+
+namespace CassPrototype
+{
+    // CASS'S PROTOTYPE networking layer.
+    //  - PlayFab: device login (LoginWithCustomID) using a persisted custom id.
+    //  - Photon PUN: connect, CUSTOM ROOM (exact name), RANDOM ROOM (random 4-letter code),
+    //    room player list, text chat over a reliable Photon event.
+    //  - Photon Voice (PUN integration): auto joins the room's voice channel and
+    //    transmits through the primary Recorder; MUTE just flips Recorder.TransmitEnabled.
+    // The configured Photon App ID and PlayFab Title ID live in the constants below and
+    // are serialized on the NETWORK component in SampleScene. Blank or legacy FILL_...
+    // values self-heal to those configured ids.
+    public class CassNetwork : MonoBehaviour,
+        IConnectionCallbacks, IMatchmakingCallbacks, IInRoomCallbacks, IOnEventCallback
+    {
+        // Configured Photon Realtime App ID (Photon Dashboard > app > App ID). Same id works for Voice.
+        public const string PhotonAppIdPlaceholder = "f4123351-594f-4b52-92e4-722a1b789ff0";
+        // Configured PlayFab Title ID (PlayFab Game Manager > title > Title ID).
+        public const string PlayFabTitleIdPlaceholder = "7900B";
+        // Legacy scene/inspector placeholder strings that self-heal to the configured ids.
+        public const string LegacyPhotonAppId = "FILL_PHOTON_APP_ID";
+        public const string LegacyPlayFabTitleId = "FILL_PLAYFAB_TITLE_ID";
+
+        public const string CodeChars = "BCDFGHJKLMNPQRSTVWXYZ";
+        public const int RoomCodeLength = 4;
+        public const int MaxRoomNameLength = 20;
+        public const int MaxChatLength = 100;
+        public const int MaxChatLog = 60;
+
+        const string RandomRoomProperty = "rc";
+        const byte ChatEventCode = 42;
+        public const byte PositionEventCode = 43;
+        public const string CustomIdPrefKey = "cass.playfab.customid";
+        public const string PlayFabIdPrefKey = "cass.playfab.id";
+        public const string CloudCashKey = "cash";
+        public const string CloudLevelKey = "level";
+        public const string CloudXpKey = "xp";
+
+        // One room member's latest broadcast transform, consumed by the HUD minimap and
+        // anything else that needs to know where the other riders are.
+        public struct RemotePlayerInfo
+        {
+            public int ActorNumber;
+            public string NickName;
+            public Vector3 Position;
+            public float Yaw;
+            public float LastSeen;
+        }
+
+        [Header("NETWORK IDS - CONFIGURED")]
+        [Tooltip("Photon Realtime App ID. Blank or legacy placeholder values fall back to the configured id.")]
+        public string photonAppId = PhotonAppIdPlaceholder;
+        [Tooltip("PlayFab Title ID. Blank or legacy placeholder values fall back to the configured id.")]
+        public string playFabTitleId = PlayFabTitleIdPlaceholder;
+        [Tooltip("Connect to PlayFab / Photon automatically on Start.")]
+        public bool autoConnect = true;
+        public string appVersion = "1.0";
+        public int maxPlayersPerRoom = 8;
+
+        // Global switch used by offline smoke runs so batch tests never dial live servers.
+        public static bool AutoConnectEnabled = true;
+
+        [Header("VOICE (Photon Voice / PUN)")]
+        public PunVoiceClient voiceClient;
+        public Recorder voiceRecorder;
+
+        [Header("PLAYER SYNC")]
+        [Tooltip("World transform broadcast to the room and shown on other players' minimaps.")]
+        public Transform positionSource;
+        [Tooltip("Position broadcasts per second while in a room.")]
+        public float positionSendHz = 10f;
+        public readonly List<RemotePlayerInfo> RemotePlayers = new List<RemotePlayerInfo>();
+
+        public bool IsPhotonConfigured { get { return IsRealId(photonAppId); } }
+        public bool IsPlayFabConfigured { get { return IsRealId(playFabTitleId); } }
+        public bool OnlineEnabled { get { return IsPhotonConfigured; } }
+
+        public string Status { get; private set; }
+        public string LocalPlayerName { get; private set; }
+        public string PlayFabId { get; private set; }
+        public bool IsPlayFabLoggedIn { get; private set; }
+        public bool LastAccountNewlyCreated { get; private set; }
+        public int PlayFabLoginAttempts { get; private set; }
+        public int CloudLoadSuccesses { get; private set; }
+        public int CloudSaveSuccesses { get; private set; }
+        public int CloudSaveFailures { get; private set; }
+        public string CloudStatus { get; private set; } = "OFFLINE";
+        public bool VoiceMuted { get; private set; }
+        // Persisted device id: generated once on first run and reused for every login,
+        // so LoginWithCustomID always resolves to the same PlayFab account.
+        public string CustomId { get { return GetOrCreateCustomId(); } }
+        public bool HasLinkedAccount
+        {
+            get
+            {
+                return !string.IsNullOrEmpty(PlayerPrefs.GetString(CustomIdPrefKey, "")) &&
+                       !string.IsNullOrEmpty(PlayerPrefs.GetString(PlayFabIdPrefKey, ""));
+            }
+        }
+        public bool InRoom { get { return PhotonNetwork.InRoom; } }
+        public string RoomCode
+        {
+            get
+            {
+                if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
+                    return PhotonNetwork.CurrentRoom.Name;
+                return "";
+            }
+        }
+
+        public readonly List<string> ChatLog = new List<string>();
+        public event Action StateChanged;
+        public event Action<string> ChatLineAdded;
+        // PlayFab cloud progress events (consumed by CashLevelSystem).
+        public event Action<int, float, int> CloudProgressReceived; // level, xp, cash
+        public event Action CloudProgressEmpty;
+        public event Action<bool> CloudSaveCompleted;
+
+        bool callbacksRegistered;
+        bool voiceAttached;
+        bool connecting;
+        string pendingRoom;
+        bool pendingRandom;
+        int randomCreateRetries;
+        float positionSendTimer;
+        float pruneTimer;
+        bool loggingIn;
+        bool forceCreateRetry;
+        bool saveInFlight;
+        bool savePending;
+        int pendingCash;
+        int pendingLevel;
+        float pendingXp;
+
+        static readonly RaiseEventOptions OthersOnly = new RaiseEventOptions { Receivers = ReceiverGroup.Others };
+
+        void Awake()
+        {
+            NormalizeIds();
+            Status = "OFFLINE";
+            VoiceMuted = false;
+            LocalPlayerName = BuildLocalPlayerName();
+            PlayFabId = PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            PhotonNetwork.NickName = LocalPlayerName;
+            if (positionSource == null)
+            {
+                PlayerController pc = FindFirstObjectByType<PlayerController>();
+                if (pc != null) positionSource = pc.transform;
+            }
+            SetupVoice();
+        }
+
+        void Start()
+        {
+            Connect();
+        }
+
+        void OnDestroy()
+        {
+            UnregisterCallbacks();
+            if (voiceRecorder != null) voiceRecorder.TransmitEnabled = false;
+            RemotePlayers.Clear();
+        }
+
+        void Update()
+        {
+            if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
+            {
+                if (RemotePlayers.Count > 0) RemotePlayers.Clear();
+                positionSendTimer = 0f;
+                return;
+            }
+
+            if (positionSource != null && PhotonNetwork.LocalPlayer != null)
+            {
+                positionSendTimer -= Time.unscaledDeltaTime;
+                if (positionSendTimer <= 0f)
+                {
+                    positionSendTimer = 1f / Mathf.Max(1f, positionSendHz);
+                    SendLocalPosition();
+                }
+            }
+
+            pruneTimer -= Time.unscaledDeltaTime;
+            if (pruneTimer <= 0f)
+            {
+                pruneTimer = 0.5f;
+                float now = Time.unscaledTime;
+                for (int i = RemotePlayers.Count - 1; i >= 0; i--)
+                {
+                    RemotePlayerInfo r = RemotePlayers[i];
+                    bool stale = now - r.LastSeen > 5f;
+                    bool gone = PhotonNetwork.CurrentRoom.GetPlayer(r.ActorNumber, false) == null;
+                    bool self = PhotonNetwork.LocalPlayer != null && r.ActorNumber == PhotonNetwork.LocalPlayer.ActorNumber;
+                    if (r.ActorNumber <= 0 || self || stale || gone) RemotePlayers.RemoveAt(i);
+                }
+            }
+        }
+
+        void SendLocalPosition()
+        {
+            if (positionSource == null) return;
+            Vector3 p = positionSource.position;
+            Hashtable payload = new Hashtable(4);
+            payload["x"] = p.x;
+            payload["y"] = p.y;
+            payload["z"] = p.z;
+            payload["yaw"] = positionSource.eulerAngles.y;
+            try
+            {
+                PhotonNetwork.RaiseEvent(PositionEventCode, payload, OthersOnly, SendOptions.SendUnreliable);
+            }
+            catch (Exception)
+            {
+                // Socket dropped between the InRoom check and the send; next Update retries.
+            }
+        }
+
+        void RemoveRemotePlayer(int actorNumber)
+        {
+            for (int i = RemotePlayers.Count - 1; i >= 0; i--)
+                if (RemotePlayers[i].ActorNumber == actorNumber) RemotePlayers.RemoveAt(i);
+        }
+
+        void OnValidate()
+        {
+            NormalizeIds();
+        }
+
+        // Keeps user-entered ids but replaces blank or legacy "FILL_..." strings with the
+        // configured ids so a scene saved with placeholders never stays offline.
+        public void NormalizeIds()
+        {
+            photonAppId = ConfiguredId(photonAppId, PhotonAppIdPlaceholder);
+            playFabTitleId = ConfiguredId(playFabTitleId, PlayFabTitleIdPlaceholder);
+        }
+
+        static string ConfiguredId(string value, string fallback)
+        {
+            if (string.IsNullOrEmpty(value)) return fallback;
+            string trimmed = value.Trim();
+            if (trimmed.Length == 0) return fallback;
+            if (trimmed.StartsWith("FILL", StringComparison.OrdinalIgnoreCase)) return fallback;
+            return trimmed;
+        }
+
+        static bool IsRealId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            string trimmed = id.Trim();
+            if (trimmed.Length < 4) return false;
+            return !trimmed.StartsWith("FILL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        string BuildLocalPlayerName()
+        {
+            string saved = PlayerPrefs.GetString("cass.playerName", "");
+            if (!string.IsNullOrEmpty(saved)) return saved;
+            string name = "RIDER" + UnityEngine.Random.Range(1000, 9999);
+            PlayerPrefs.SetString("cass.playerName", name);
+            return name;
+        }
+
+        string GetOrCreateCustomId()
+        {
+            string id = PlayerPrefs.GetString(CustomIdPrefKey, "");
+            if (!string.IsNullOrEmpty(id)) return id;
+            id = "CASS-" + Guid.NewGuid().ToString("N").Substring(0, 16);
+            PlayerPrefs.SetString(CustomIdPrefKey, id);
+            PlayerPrefs.Save();
+            return id;
+        }
+
+        void SetupVoice()
+        {
+            if (voiceClient == null) voiceClient = GetComponentInChildren<PunVoiceClient>(true);
+            if (voiceRecorder == null) voiceRecorder = GetComponentInChildren<Recorder>(true);
+            if (voiceClient == null) voiceClient = gameObject.AddComponent<PunVoiceClient>();
+            if (voiceRecorder == null) voiceRecorder = gameObject.AddComponent<Recorder>();
+            if (voiceClient.PrimaryRecorder == null) voiceClient.PrimaryRecorder = voiceRecorder;
+            voiceClient.AutoConnectAndJoin = true;
+            voiceClient.UsePunAppSettings = true;
+            voiceClient.UsePunAuthValues = true;
+            if (voiceClient.SpeakerPrefab == null)
+            {
+                Transform tpl = transform.Find("VOICE_SPEAKER_PREFAB");
+                if (tpl != null) voiceClient.SpeakerPrefab = tpl.gameObject;
+            }
+            // Recorder stays detached until a PUN room is joined so offline play never
+            // touches the microphone. Recording starts when the voice room is joined.
+            voiceRecorder.RecordWhenJoined = true;
+            voiceRecorder.RecordingEnabled = false;
+            voiceRecorder.TransmitEnabled = !VoiceMuted;
+        }
+
+        void AttachVoiceRecorder()
+        {
+            if (voiceAttached || voiceClient == null || voiceRecorder == null) return;
+            voiceAttached = true;
+            voiceRecorder.RecordWhenJoined = true;
+            voiceRecorder.RecordingEnabled = false;
+            voiceClient.AddRecorder(voiceRecorder);
+            if (voiceClient.ClientState == ClientState.Joined) voiceRecorder.RecordingEnabled = true;
+            voiceRecorder.TransmitEnabled = !VoiceMuted;
+        }
+
+        // ---------------- connection ----------------
+
+        public void Connect()
+        {
+            NormalizeIds();
+            if (!AutoConnectEnabled || !autoConnect)
+            {
+                SetStatus("OFFLINE - AUTO CONNECT OFF");
+                return;
+            }
+            // PlayFab cloud sync only needs the PlayFab title id; Photon rooms need both ids.
+            if (IsPlayFabConfigured)
+                LoginPlayFab();
+            else
+                Debug.Log("[CASS] PlayFab Title ID is still the placeholder - skipping PlayFab login.");
+
+            if (!OnlineEnabled)
+            {
+                if (IsPlayFabConfigured)
+                {
+                    SetStatus("OFFLINE - FILL PHOTON APP ID FOR ROOMS");
+                    AddSystemLine("OFFLINE ROOMS - ADD YOUR PHOTON APP ID TO GO ONLINE (PLAYFAB SYNC ACTIVE)");
+                }
+                else
+                {
+                    SetStatus("OFFLINE - FILL PHOTON APP ID + PLAYFAB TITLE ID");
+                    AddSystemLine("OFFLINE MODE - ADD YOUR PHOTON APP ID AND PLAYFAB TITLE ID TO GO ONLINE");
+                }
+                Debug.Log("[CASS] Network offline: placeholders still in place. Photon='" + photonAppId + "' PlayFab='" + playFabTitleId + "'");
+                return;
+            }
+
+            RegisterCallbacks();
+            ConnectPhoton();
+        }
+
+        // Builds the login request from the persisted device id. A returning player
+        // (stored custom id + stored PlayFabId) logs straight into the same account with
+        // CreateAccount=false; only a first-ever login creates an account. If that
+        // account is ever missing, OnPlayFabLoginError retries once with forceCreate,
+        // reusing the SAME custom id so no second identity is invented.
+        public LoginWithCustomIDRequest BuildLoginRequest(bool forceCreateAccount = false)
+        {
+            return new LoginWithCustomIDRequest
+            {
+                CustomId = GetOrCreateCustomId(),
+                CreateAccount = forceCreateAccount || !HasLinkedAccount
+            };
+        }
+
+        void LoginPlayFab(bool forceCreate = false)
+        {
+            if (loggingIn) return;
+            loggingIn = true;
+            PlayFabLoginAttempts++;
+            PlayFabSettings.staticSettings.TitleId = playFabTitleId.Trim();
+            LoginWithCustomIDRequest request = BuildLoginRequest(forceCreate);
+            Debug.Log("[CASS] PlayFab login request customId=" + request.CustomId + " createAccount=" + request.CreateAccount);
+            PlayFabClientAPI.LoginWithCustomID(request, OnPlayFabLoginSuccess, OnPlayFabLoginError);
+        }
+
+        void OnPlayFabLoginSuccess(LoginResult result)
+        {
+            loggingIn = false;
+            forceCreateRetry = false;
+            ApplyLoginResult(result);
+            RequestCloudProgress();
+            AddSystemLine("PLAYFAB CONNECTED - PROGRESS SYNCED TO ACCOUNT");
+            RaiseState();
+        }
+
+        // Applies a successful login: stores the PlayFab id and keeps the custom id
+        // that produced it. Exposed so the smoke test can exercise login state offline.
+        public void ApplyLoginResult(LoginResult result)
+        {
+            IsPlayFabLoggedIn = result != null && !string.IsNullOrEmpty(result.PlayFabId);
+            PlayFabId = IsPlayFabLoggedIn ? result.PlayFabId : "";
+            LastAccountNewlyCreated = result != null && result.NewlyCreated;
+            if (!IsPlayFabLoggedIn)
+            {
+                CloudStatus = "LOGIN FAILED";
+                return;
+            }
+
+            PlayerPrefs.SetString(CustomIdPrefKey, GetOrCreateCustomId());
+            PlayerPrefs.SetString(PlayFabIdPrefKey, PlayFabId);
+            PlayerPrefs.Save();
+            CloudStatus = "LOADING PROGRESS";
+            Debug.Log("[CASS] PlayFab login OK, PlayFabId=" + PlayFabId +
+                      " newlyCreated=" + LastAccountNewlyCreated +
+                      " customId=" + GetOrCreateCustomId());
+        }
+
+        // Clears the in-memory session (stored custom id / PlayFab id stay on disk so
+        // the next launch logs into the same account).
+        public void ClearLoginState()
+        {
+            IsPlayFabLoggedIn = false;
+            loggingIn = false;
+            forceCreateRetry = false;
+            saveInFlight = false;
+            savePending = false;
+            PlayFabId = PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            CloudStatus = "OFFLINE";
+            RaiseState();
+        }
+
+        void OnPlayFabLoginError(PlayFabError error)
+        {
+            loggingIn = false;
+            if (error != null && error.Error == PlayFabErrorCode.AccountNotFound && !forceCreateRetry)
+            {
+                forceCreateRetry = true;
+                Debug.Log("[CASS] PlayFab account missing for saved custom id - creating once with the same id.");
+                LoginPlayFab(true);
+                return;
+            }
+            forceCreateRetry = false;
+            CloudStatus = "LOGIN FAILED";
+            string msg = error != null ? error.GenerateErrorReport() : "unknown error";
+            Debug.LogWarning("[CASS] PlayFab login failed: " + msg);
+            AddSystemLine("PLAYFAB LOGIN FAILED - CHECK TITLE ID");
+            RaiseState();
+        }
+
+        // ---------------- PlayFab cloud progress ----------------
+
+        public void RequestCloudProgress()
+        {
+            if (!IsPlayFabLoggedIn) return;
+            CloudStatus = "LOADING PROGRESS";
+            GetUserDataRequest request = new GetUserDataRequest { PlayFabId = PlayFabId };
+            PlayFabClientAPI.GetUserData(request, OnCloudDataLoaded, OnCloudDataError);
+            RaiseState();
+        }
+
+        void OnCloudDataLoaded(GetUserDataResult result)
+        {
+            CloudLoadSuccesses++;
+            Dictionary<string, UserDataRecord> data = result != null ? result.Data : null;
+            int level, cash;
+            float xp;
+            if (TryParseCloudProgress(data, out level, out xp, out cash))
+            {
+                CloudStatus = "SYNCED";
+                Debug.Log("[CASS] PlayFab progress loaded level=" + level + " xp=" + xp.ToString("0.0") + " cash=" + cash);
+                CloudProgressReceived?.Invoke(level, xp, cash);
+            }
+            else
+            {
+                CloudStatus = "SYNCED";
+                Debug.Log("[CASS] PlayFab account has no saved progress yet - uploading local save.");
+                CloudProgressEmpty?.Invoke();
+            }
+            RaiseState();
+        }
+
+        void OnCloudDataError(PlayFabError error)
+        {
+            CloudStatus = "LOAD FAILED";
+            Debug.LogWarning("[CASS] PlayFab progress load failed: " + (error != null ? error.GenerateErrorReport() : "unknown error"));
+            AddSystemLine("PLAYFAB PROGRESS LOAD FAILED - PLAYING FROM LOCAL SAVE");
+            RaiseState();
+        }
+
+        // Reads level/xp/cash out of PlayFab user data. Returns false when no usable
+        // progress record exists (new account) so the caller uploads the local save.
+        public static bool TryParseCloudProgress(Dictionary<string, UserDataRecord> data,
+            out int level, out float xp, out int cash)
+        {
+            level = 1;
+            xp = 0f;
+            cash = 0;
+            if (data == null || data.Count == 0) return false;
+
+            bool any = false;
+            UserDataRecord rec;
+
+            if (data.TryGetValue(CloudLevelKey, out rec) && rec != null && !string.IsNullOrEmpty(rec.Value))
+            {
+                int parsed;
+                if (int.TryParse(rec.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                {
+                    level = Mathf.Max(1, parsed);
+                    any = true;
+                }
+            }
+
+            if (data.TryGetValue(CloudXpKey, out rec) && rec != null && !string.IsNullOrEmpty(rec.Value))
+            {
+                float parsed;
+                if (float.TryParse(rec.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) &&
+                    !float.IsNaN(parsed) && !float.IsInfinity(parsed) && parsed >= 0f)
+                {
+                    xp = parsed;
+                    any = true;
+                }
+            }
+
+            if (data.TryGetValue(CloudCashKey, out rec) && rec != null && !string.IsNullOrEmpty(rec.Value))
+            {
+                int parsed;
+                if (int.TryParse(rec.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                {
+                    cash = Mathf.Max(0, parsed);
+                    any = true;
+                }
+            }
+
+            return any;
+        }
+
+        // Queues a cloud save of cash/level/xp to the logged-in player's PlayFab account.
+        // While a request is in flight the newest values are held and sent on completion.
+        public bool SaveProgress(int cash, int level, float xp)
+        {
+            if (!IsPlayFabLoggedIn) return false;
+            if (saveInFlight)
+            {
+                savePending = true;
+                pendingCash = cash;
+                pendingLevel = level;
+                pendingXp = xp;
+                return true;
+            }
+            SendCloudSave(cash, level, xp);
+            return true;
+        }
+
+        void SendCloudSave(int cash, int level, float xp)
+        {
+            saveInFlight = true;
+            UpdateUserDataRequest request = new UpdateUserDataRequest
+            {
+                Data = new Dictionary<string, string>
+                {
+                    { CloudCashKey, Mathf.Max(0, cash).ToString(CultureInfo.InvariantCulture) },
+                    { CloudLevelKey, Mathf.Max(1, level).ToString(CultureInfo.InvariantCulture) },
+                    { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) }
+                },
+                Permission = UserDataPermission.Public
+            };
+            PlayFabClientAPI.UpdateUserData(request, OnCloudSaveSuccess, OnCloudSaveError);
+        }
+
+        void OnCloudSaveSuccess(UpdateUserDataResult result)
+        {
+            saveInFlight = false;
+            CloudSaveSuccesses++;
+            CloudStatus = "SYNCED";
+            CloudSaveCompleted?.Invoke(true);
+            if (savePending)
+            {
+                savePending = false;
+                SendCloudSave(pendingCash, pendingLevel, pendingXp);
+            }
+            RaiseState();
+        }
+
+        void OnCloudSaveError(PlayFabError error)
+        {
+            saveInFlight = false;
+            CloudSaveFailures++;
+            CloudStatus = "SAVE FAILED";
+            Debug.LogWarning("[CASS] PlayFab cloud save failed: " + (error != null ? error.GenerateErrorReport() : "unknown error"));
+            CloudSaveCompleted?.Invoke(false);
+            if (savePending)
+            {
+                savePending = false;
+                SendCloudSave(pendingCash, pendingLevel, pendingXp);
+            }
+            RaiseState();
+        }
+
+        void ConnectPhoton()
+        {
+            if (!OnlineEnabled) return;
+            if (PhotonNetwork.InRoom) return;
+            ClientState state = PhotonNetwork.NetworkClientState;
+            if (state != ClientState.Disconnected)
+            {
+                connecting = state != ClientState.ConnectedToMasterServer && state != ClientState.JoinedLobby;
+                return;
+            }
+
+            if (string.IsNullOrEmpty(PhotonNetwork.NickName)) PhotonNetwork.NickName = LocalPlayerName;
+
+            AppSettings app = new AppSettings
+            {
+                AppIdRealtime = photonAppId.Trim(),
+                AppIdVoice = photonAppId.Trim(),
+                AppVersion = string.IsNullOrEmpty(appVersion) ? "1.0" : appVersion,
+                UseNameServer = true,
+                FixedRegion = "",
+                Protocol = ConnectionProtocol.Udp,
+                EnableProtocolFallback = true,
+                NetworkLogging = DebugLevel.ERROR,
+                AuthMode = AuthModeOption.Auth
+            };
+
+            if (PhotonNetwork.PhotonServerSettings != null)
+            {
+                PhotonNetwork.PhotonServerSettings.AppSettings = app;
+                PhotonNetwork.PhotonServerSettings.StartInOfflineMode = false;
+            }
+
+            connecting = true;
+            SetStatus("CONNECTING TO PHOTON...");
+            bool ok = PhotonNetwork.ConnectUsingSettings(app);
+            if (!ok)
+            {
+                connecting = false;
+                SetStatus("PHOTON CONNECT FAILED");
+            }
+        }
+
+        void RegisterCallbacks()
+        {
+            if (callbacksRegistered) return;
+            PhotonNetwork.AddCallbackTarget(this);
+            callbacksRegistered = true;
+        }
+
+        void UnregisterCallbacks()
+        {
+            if (!callbacksRegistered) return;
+            PhotonNetwork.RemoveCallbackTarget(this);
+            callbacksRegistered = false;
+        }
+
+        // ---------------- rooms ----------------
+
+        public static string NormalizeRoomName(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Trim().ToUpperInvariant();
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            bool lastSpace = false;
+            for (int i = 0; i < s.Length && sb.Length < MaxRoomNameLength; i++)
+            {
+                char c = s[i];
+                bool letter = c >= 'A' && c <= 'Z';
+                bool digit = c >= '0' && c <= '9';
+                bool allowedPunct = c == '-' || c == '_';
+                if (letter || digit || allowedPunct)
+                {
+                    sb.Append(c);
+                    lastSpace = false;
+                }
+                else if (char.IsWhiteSpace(c))
+                {
+                    if (sb.Length > 0 && !lastSpace)
+                    {
+                        sb.Append(' ');
+                        lastSpace = true;
+                    }
+                }
+            }
+            return sb.ToString().Trim();
+        }
+
+        public static string GenerateRoomCode()
+        {
+            char[] code = new char[RoomCodeLength];
+            for (int i = 0; i < RoomCodeLength; i++)
+                code[i] = CodeChars[UnityEngine.Random.Range(0, CodeChars.Length)];
+            return new string(code);
+        }
+
+        public bool JoinCustomRoom(string rawName)
+        {
+            string code = NormalizeRoomName(rawName);
+            if (string.IsNullOrEmpty(code))
+            {
+                SetStatus("TYPE A ROOM NAME FIRST");
+                return false;
+            }
+            if (!OnlineEnabled)
+            {
+                SetStatus("OFFLINE - ADD PHOTON APP ID IN CassNetwork");
+                AddSystemLine("ROOM UNAVAILABLE - OFFLINE (PLACEHOLDER IDS)");
+                return false;
+            }
+
+            pendingRoom = code;
+            pendingRandom = false;
+            randomCreateRetries = 0;
+
+            if (PhotonNetwork.InRoom)
+            {
+                if (RoomCode == code)
+                {
+                    pendingRoom = null;
+                    SetStatus("ALREADY IN ROOM " + code);
+                    return true;
+                }
+                SetStatus("SWITCHING TO " + code + "...");
+                PhotonNetwork.LeaveRoom();
+                return true;
+            }
+
+            ClientState state = PhotonNetwork.NetworkClientState;
+            if (state == ClientState.ConnectedToMasterServer || state == ClientState.JoinedLobby)
+                ExecutePending();
+            else
+            {
+                SetStatus("CONNECTING...");
+                ConnectPhoton();
+            }
+            return true;
+        }
+
+        public bool JoinRandomRoom()
+        {
+            if (!OnlineEnabled)
+            {
+                SetStatus("OFFLINE - ADD PHOTON APP ID IN CassNetwork");
+                AddSystemLine("RANDOM ROOM UNAVAILABLE - OFFLINE (PLACEHOLDER IDS)");
+                return false;
+            }
+
+            pendingRandom = true;
+            pendingRoom = null;
+            randomCreateRetries = 0;
+
+            if (PhotonNetwork.InRoom)
+            {
+                SetStatus("FINDING RANDOM ROOM...");
+                PhotonNetwork.LeaveRoom();
+                return true;
+            }
+
+            ClientState state = PhotonNetwork.NetworkClientState;
+            if (state == ClientState.ConnectedToMasterServer || state == ClientState.JoinedLobby)
+                ExecutePending();
+            else
+            {
+                SetStatus("CONNECTING...");
+                ConnectPhoton();
+            }
+            return true;
+        }
+
+        public void LeaveRoom()
+        {
+            pendingRoom = null;
+            pendingRandom = false;
+            if (PhotonNetwork.InRoom)
+            {
+                SetStatus("LEAVING ROOM...");
+                PhotonNetwork.LeaveRoom();
+            }
+            else if (!OnlineEnabled)
+            {
+                SetStatus("OFFLINE - FILL PHOTON APP ID + PLAYFAB TITLE ID");
+            }
+            else
+            {
+                SetStatus("NOT IN A ROOM");
+            }
+        }
+
+        void ExecutePending()
+        {
+            if (!OnlineEnabled) return;
+            if (PhotonNetwork.NetworkClientState != ClientState.ConnectedToMasterServer &&
+                PhotonNetwork.NetworkClientState != ClientState.JoinedLobby)
+                return;
+
+            if (!string.IsNullOrEmpty(pendingRoom))
+            {
+                string code = pendingRoom;
+                pendingRoom = null;
+                StartJoinOrCreate(code);
+                return;
+            }
+            if (pendingRandom)
+            {
+                pendingRandom = false;
+                StartRandomJoin();
+            }
+        }
+
+        void StartJoinOrCreate(string code)
+        {
+            SetStatus("JOINING " + code + "...");
+            RoomOptions options = BuildRoomOptions(code);
+            if (!PhotonNetwork.JoinOrCreateRoom(code, options, TypedLobby.Default))
+                SetStatus("JOIN FAILED - RETRY");
+            RaiseState();
+        }
+
+        RoomOptions BuildRoomOptions(string code)
+        {
+            bool randomPool = code.Length == RoomCodeLength;
+            int maxPlayers = Mathf.Clamp(maxPlayersPerRoom, 2, 20);
+            return new RoomOptions
+            {
+                MaxPlayers = maxPlayers,
+                IsVisible = true,
+                IsOpen = true,
+                PublishUserId = true,
+                PlayerTtl = 0,
+                EmptyRoomTtl = 0,
+                CustomRoomProperties = new Hashtable { { RandomRoomProperty, randomPool ? 1 : 0 } },
+                CustomRoomPropertiesForLobby = new[] { RandomRoomProperty }
+            };
+        }
+
+        void StartRandomJoin()
+        {
+            if (PhotonNetwork.InRoom) return;
+            SetStatus("FINDING RANDOM ROOM...");
+            RaiseState();
+            Hashtable expected = new Hashtable { { RandomRoomProperty, 1 } };
+            if (!PhotonNetwork.JoinRandomRoom(expected, 0))
+                CreateRandomCodeRoom();
+        }
+
+        void CreateRandomCodeRoom()
+        {
+            if (PhotonNetwork.InRoom) return;
+            string code = GenerateRoomCode();
+            SetStatus("OPENING RANDOM ROOM " + code + "...");
+            RoomOptions options = BuildRoomOptions(code);
+            if (!PhotonNetwork.JoinOrCreateRoom(code, options, TypedLobby.Default))
+                SetStatus("RANDOM ROOM FAILED - RETRY");
+            RaiseState();
+        }
+
+        // ---------------- chat ----------------
+
+        public bool SendChat(string raw)
+        {
+            string message = raw != null ? raw.Trim() : "";
+            if (message.Length == 0) return false;
+            if (message.Length > MaxChatLength) message = message.Substring(0, MaxChatLength);
+
+            AddChatLine(LocalPlayerName + ": " + message);
+
+            if (!OnlineEnabled)
+            {
+                AddSystemLine("OFFLINE - MESSAGE NOT SENT");
+                return true;
+            }
+            if (!PhotonNetwork.InRoom)
+            {
+                AddSystemLine("NOT IN A ROOM - MESSAGE NOT SENT");
+                return true;
+            }
+
+            Hashtable payload = new Hashtable
+            {
+                { "s", LocalPlayerName },
+                { "m", message }
+            };
+            RaiseEventOptions options = new RaiseEventOptions { Receivers = ReceiverGroup.Others };
+            PhotonNetwork.RaiseEvent(ChatEventCode, payload, options, SendOptions.SendReliable);
+            return true;
+        }
+
+        void AddChatLine(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            ChatLog.Add(line);
+            while (ChatLog.Count > MaxChatLog) ChatLog.RemoveAt(0);
+            if (ChatLineAdded != null) ChatLineAdded(line);
+        }
+
+        void AddSystemLine(string line)
+        {
+            AddChatLine("-- " + line);
+        }
+
+        // ---------------- voice ----------------
+
+        public void ToggleVoiceMute()
+        {
+            SetVoiceMuted(!VoiceMuted);
+        }
+
+        public void SetVoiceMuted(bool muted)
+        {
+            VoiceMuted = muted;
+            if (voiceRecorder != null) voiceRecorder.TransmitEnabled = !muted;
+            if (voiceClient != null && voiceClient.PrimaryRecorder != null && voiceClient.PrimaryRecorder != voiceRecorder)
+                voiceClient.PrimaryRecorder.TransmitEnabled = !muted;
+            RaiseState();
+        }
+
+        // ---------------- presentation helpers ----------------
+
+        public string BuildPlayerListText()
+        {
+            if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
+                return "NOT IN A ROOM";
+            Photon.Realtime.Player[] players = PhotonNetwork.PlayerList;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.Append("PLAYERS IN ROOM (").Append(players.Length).Append("/").Append(PhotonNetwork.CurrentRoom.MaxPlayers).Append(")");
+            for (int i = 0; i < players.Length; i++)
+            {
+                Photon.Realtime.Player p = players[i];
+                if (p == null) continue;
+                string nick = string.IsNullOrEmpty(p.NickName) ? ("PLAYER" + p.ActorNumber) : p.NickName;
+                bool you = PhotonNetwork.LocalPlayer != null && p.ActorNumber == PhotonNetwork.LocalPlayer.ActorNumber;
+                sb.Append("\n").Append(you ? "> " : "  ").Append(nick);
+                if (you) sb.Append("  (YOU)");
+                if (p.IsMasterClient) sb.Append("  [HOST]");
+            }
+            return sb.ToString();
+        }
+
+        void SetStatus(string status)
+        {
+            Status = status;
+            RaiseState();
+        }
+
+        void RaiseState()
+        {
+            if (StateChanged != null) StateChanged();
+        }
+
+        // ---------------- Photon callbacks ----------------
+
+        public void OnConnected()
+        {
+            connecting = true;
+        }
+
+        public void OnConnectedToMaster()
+        {
+            connecting = false;
+            if (!PhotonNetwork.InRoom) SetStatus("ONLINE - CHOOSE A ROOM");
+            ExecutePending();
+        }
+
+        public void OnDisconnected(DisconnectCause cause)
+        {
+            connecting = false;
+            pendingRoom = null;
+            pendingRandom = false;
+            SetStatus("DISCONNECTED (" + cause + ")");
+        }
+
+        public void OnRegionListReceived(RegionHandler regionHandler) { }
+        public void OnCustomAuthenticationResponse(Dictionary<string, object> data) { }
+        public void OnCustomAuthenticationFailed(string debugMessage)
+        {
+            SetStatus("PHOTON AUTH FAILED");
+        }
+
+        public void OnFriendListUpdate(List<Photon.Realtime.FriendInfo> friendList) { }
+        public void OnCreatedRoom() { }
+
+        public void OnCreateRoomFailed(short returnCode, string message)
+        {
+            SetStatus("CREATE ROOM FAILED: " + message);
+        }
+
+        public void OnJoinedRoom()
+        {
+            connecting = false;
+            AttachVoiceRecorder();
+            RemotePlayers.Clear();
+            positionSendTimer = 0f;
+            pruneTimer = 0f;
+            string code = RoomCode;
+            SetStatus("IN ROOM " + code);
+            AddSystemLine("JOINED ROOM " + code);
+        }
+
+        public void OnJoinRoomFailed(short returnCode, string message)
+        {
+            if (pendingRandom && randomCreateRetries < 3)
+            {
+                randomCreateRetries++;
+                CreateRandomCodeRoom();
+                return;
+            }
+            SetStatus("JOIN FAILED: " + message);
+        }
+
+        public void OnJoinRandomFailed(short returnCode, string message)
+        {
+            CreateRandomCodeRoom();
+        }
+
+        public void OnLeftRoom()
+        {
+            RemotePlayers.Clear();
+            AddSystemLine("LEFT ROOM");
+            if (pendingRoom != null || pendingRandom)
+            {
+                SetStatus("CHOOSING ROOM...");
+                ExecutePending();
+            }
+            else
+            {
+                SetStatus("ONLINE - CHOOSE A ROOM");
+            }
+        }
+
+        public void OnPlayerEnteredRoom(Photon.Realtime.Player newPlayer)
+        {
+            string nick = newPlayer != null ? newPlayer.NickName : "PLAYER";
+            AddSystemLine(nick + " JOINED THE ROOM");
+            RaiseState();
+        }
+
+        public void OnPlayerLeftRoom(Photon.Realtime.Player otherPlayer)
+        {
+            if (otherPlayer != null) RemoveRemotePlayer(otherPlayer.ActorNumber);
+            string nick = otherPlayer != null ? otherPlayer.NickName : "PLAYER";
+            AddSystemLine(nick + " LEFT THE ROOM");
+            RaiseState();
+        }
+
+        public void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged) { RaiseState(); }
+        public void OnPlayerPropertiesUpdate(Photon.Realtime.Player targetPlayer, Hashtable changedProps) { RaiseState(); }
+        public void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient) { RaiseState(); }
+
+        public void OnEvent(EventData photonEvent)
+        {
+            if (photonEvent == null) return;
+            if (photonEvent.Code == PositionEventCode)
+            {
+                HandlePositionEvent(photonEvent.Sender, photonEvent.CustomData as IDictionary);
+                return;
+            }
+            if (photonEvent.Code != ChatEventCode) return;
+            if (PhotonNetwork.LocalPlayer != null && photonEvent.Sender == PhotonNetwork.LocalPlayer.ActorNumber) return;
+
+            IDictionary data = photonEvent.CustomData as IDictionary;
+            if (data == null || !data.Contains("s") || !data.Contains("m")) return;
+            string sender = data["s"] as string;
+            string message = data["m"] as string;
+            if (string.IsNullOrEmpty(sender)) sender = "PLAYER";
+            if (string.IsNullOrEmpty(message)) return;
+            AddChatLine(sender + ": " + message);
+        }
+
+        void HandlePositionEvent(int sender, IDictionary data)
+        {
+            if (data == null || sender <= 0) return;
+            if (!data.Contains("x") || !data.Contains("y") || !data.Contains("z")) return;
+            float x, y, z, yaw = 0f;
+            if (!TryFloat(data["x"], out x) || !TryFloat(data["y"], out y) || !TryFloat(data["z"], out z)) return;
+            if (data.Contains("yaw")) TryFloat(data["yaw"], out yaw);
+            if (float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(z) || float.IsNaN(yaw) ||
+                float.IsInfinity(x) || float.IsInfinity(y) || float.IsInfinity(z) || float.IsInfinity(yaw)) return;
+
+            Photon.Realtime.Player p = PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null
+                ? PhotonNetwork.CurrentRoom.GetPlayer(sender, false) : null;
+            string nick = p != null && !string.IsNullOrEmpty(p.NickName) ? p.NickName : ("PLAYER" + sender);
+            float now = Time.unscaledTime;
+
+            for (int i = 0; i < RemotePlayers.Count; i++)
+            {
+                if (RemotePlayers[i].ActorNumber != sender) continue;
+                RemotePlayerInfo r = RemotePlayers[i];
+                r.Position = new Vector3(x, y, z);
+                r.Yaw = yaw;
+                r.LastSeen = now;
+                if (p != null) r.NickName = nick;
+                RemotePlayers[i] = r;
+                return;
+            }
+
+            RemotePlayers.Add(new RemotePlayerInfo
+            {
+                ActorNumber = sender,
+                NickName = nick,
+                Position = new Vector3(x, y, z),
+                Yaw = yaw,
+                LastSeen = now
+            });
+        }
+
+        static bool TryFloat(object raw, out float value)
+        {
+            value = 0f;
+            if (raw == null) return false;
+            if (raw is float f) { value = f; return true; }
+            if (raw is double d) { value = (float)d; return true; }
+            if (raw is int i) { value = i; return true; }
+            try { value = Convert.ToSingle(raw); return true; }
+            catch { return false; }
+        }
+    }
+}

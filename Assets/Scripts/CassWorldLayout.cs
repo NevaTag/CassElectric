@@ -1,0 +1,486 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CassPrototype
+{
+    // Single source of truth for the town layout. The editor environment builder
+    // bakes meshes from these numbers, the HUD minimap rasterises them, and the
+    // police patrol graph nodes come from RoadX / RoadZ. Change a number here and
+    // the world, the map and the cops all move together.
+    public static class CassWorldLayout
+    {
+        // ---- road grid (metres, world space) ----
+        // RoadX[4] = 2 and RoadZ[4] = -10 keep the original spawn junction.
+        public static readonly float[] RoadX = { -158f, -118f, -78f, -38f, 2f, 42f, 82f, 122f };
+        public static readonly float[] RoadZ = { -170f, -130f, -90f, -50f, -10f, 30f, 70f, 100f, 140f };
+
+        public const float RoadHalf = 6f;
+        public const float SidewalkW = 2f;
+        public const float SidewalkH = 0.115f;
+        public const float Yard = 1.5f;
+
+        // Road grid extents (edge of the outer asphalt).
+        public const float GridXMin = -164f;   // RoadX[0] - RoadHalf
+        public const float GridXMax = 128f;    // RoadX[last] + RoadHalf
+        public const float GridZMin = -176f;   // RoadZ[0] - RoadHalf
+        public const float GridZMax = 146f;    // RoadZ[last] + RoadHalf
+
+        // Ground slab extents. CassEnvironmentBuilder resizes Map/Cube to these.
+        public const float GroundXMin = -190f;
+        public const float GroundXMax = 720f;
+        public const float GroundZMin = -215f;
+        public const float GroundZMax = 195f;
+        // Outer house rows stay around the original town footprint, not the highway spur.
+        public const float OuterRowXMax = 300f;
+
+        // River running north-south through the eastern expansion; the highway
+        // crosses it on the bridge. Stops at RiverZMax so the return leg of the
+        // highway loop stays north of the water.
+        public const float RiverXMin = 205f;
+        public const float RiverXMax = 221f;
+        public const float RiverZMin = -190f;
+        public const float RiverZMax = 118f;
+
+        // ---- curved highway loop ----
+        // Leaves the east end of the z=-10 street, sweeps east, crosses the river
+        // on the elevated deck, loops north and rejoins the z=140 street.
+        public static readonly Vector2[] HighwayControls =
+        {
+            new Vector2(126.5f, -10f),
+            new Vector2(152f, -10f),
+            new Vector2(178f, -2f),
+            new Vector2(202f, 14f),
+            new Vector2(226f, 32f),
+            new Vector2(254f, 46f),
+            new Vector2(276f, 66f),
+            new Vector2(284f, 92f),
+            new Vector2(276f, 120f),
+            new Vector2(256f, 142f),
+            new Vector2(228f, 156f),
+            new Vector2(198f, 158f),
+            new Vector2(170f, 152f),
+            new Vector2(146f, 142f),
+            new Vector2(126.5f, 140f)
+        };
+
+        public const int HighwaySubSteps = 12;
+        public const float HighwayHalfWidth = 5.5f;
+        public const float HighwayEndHalfWidth = 4.5f;
+        public const float HighwayMergeLength = 18f;
+        public const float HighwayDeckHeight = 5.5f;
+        public const float HighwayRampUpStart = 24f;
+        public const float HighwayRampUpEnd = 74f;
+        public const float HighwayRampDownStart = 292f;
+        public const float HighwayRampDownEnd = 342f;
+        public const float RoadLift = 0.006f;
+        public const float MarkLift = 0.010f;
+
+        // Bridge span (arc length along the highway) covering the river crossing.
+        public const float BridgeStartS = 78f;
+        public const float BridgeEndS = 118f;
+        public const float BridgeHalfWidth = 5.95f;
+        public const float BridgeParapetH = 0.9f;
+        public const float BridgeSlabDepth = 0.88f;
+
+        // ---- long straight highway (east extension + 180 turn + return leg) ----
+        // Leaves the z=-90 street at the east grid edge, runs dead straight east
+        // for ~530 m, turns around a 20 m radius hairpin and returns dead straight
+        // west along z=-130 to rejoin the grid. Crosses the river on an elevated
+        // viaduct spanning x=186..244 on both legs.
+        public const int LongHighwaySubSteps = 12;
+        public const float LongHighwayHalfWidth = 5.5f;
+        public const float LongHighwayEndHalfWidth = 4.5f;
+        public const float LongHighwayMergeLength = 18f;
+        public const float LongHighwayDeckHeight = 5.5f;
+        public const float LongHighwayRampUpStartX = 150f;
+        public const float LongHighwayRampUpEndX = 186f;
+        public const float LongHighwayRampDownStartX = 244f;
+        public const float LongHighwayRampDownEndX = 280f;
+        public const float LongHighwayBridgeXMin = 186f;
+        public const float LongHighwayBridgeXMax = 244f;
+        public const float LongHighwayBridgeHalfWidth = 5.95f;
+        public const float LongHighwayBridgeParapetH = 0.9f;
+        public const float LongHighwayBridgeSlabDepth = 0.88f;
+        public const float LongHighwayTurnCenterX = 660f;
+        public const float LongHighwayTurnCenterZ = -110f;
+        public const float LongHighwayTurnRadius = 20f;
+
+        public static readonly Vector2[] LongHighwayControls =
+        {
+            new Vector2(128f, -90f),
+            new Vector2(240f, -90f),
+            new Vector2(420f, -90f),
+            new Vector2(600f, -90f),
+            new Vector2(660f, -90f),
+            new Vector2(665.1764f, -90.6815f),
+            new Vector2(670f, -92.6795f),
+            new Vector2(674.1421f, -95.8579f),
+            new Vector2(677.3205f, -100f),
+            new Vector2(679.3185f, -104.8236f),
+            new Vector2(680f, -110f),
+            new Vector2(679.3185f, -115.1764f),
+            new Vector2(677.3205f, -120f),
+            new Vector2(674.1421f, -124.1421f),
+            new Vector2(670f, -127.6795f),
+            new Vector2(665.1764f, -129.3185f),
+            new Vector2(660f, -130f),
+            new Vector2(600f, -130f),
+            new Vector2(420f, -130f),
+            new Vector2(240f, -130f),
+            new Vector2(128f, -130f)
+        };
+
+        // ---- bumpy offroad hills + jumps (east of the curved highway, north of the long spur) ----
+        public const float OffroadXMin = 310f;
+        public const float OffroadXMax = 520f;
+        public const float OffroadZMin = -84f;
+        public const float OffroadZMax = -12f;
+        public const float OffroadEdgeFade = 8f;
+
+        public struct HighwayPoint
+        {
+            public Vector2 Pos;       // x, z centreline
+            public Vector2 Tangent;   // unit, direction of travel
+            public Vector2 Right;     // unit, right-hand side of travel
+            public float S;           // arc length from the start, metres
+            public float Height;      // metres above the road surface
+        }
+
+        static List<HighwayPoint> cachedHighway;
+        static List<HighwayPoint> cachedLongHighway;
+
+        public static float Smooth01(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
+        }
+
+        public static float HighwayHeightAt(float s)
+        {
+            if (s <= HighwayRampUpStart) return 0f;
+            if (s < HighwayRampUpEnd) return HighwayDeckHeight * Smooth01((s - HighwayRampUpStart) / (HighwayRampUpEnd - HighwayRampUpStart));
+            if (s <= HighwayRampDownStart) return HighwayDeckHeight;
+            if (s < HighwayRampDownEnd) return HighwayDeckHeight * (1f - Smooth01((s - HighwayRampDownStart) / (HighwayRampDownEnd - HighwayRampDownStart)));
+            return 0f;
+        }
+
+        public static float HighwayHalfWidthAt(float s, float totalLength)
+        {
+            float edge = Mathf.Min(s, totalLength - s);
+            return Mathf.Lerp(HighwayEndHalfWidth, HighwayHalfWidth, Smooth01(edge / HighwayMergeLength));
+        }
+
+        public static List<HighwayPoint> SampleHighway()
+        {
+            if (cachedHighway != null) return cachedHighway;
+
+            Vector2[] c = HighwayControls;
+            int n = c.Length;
+            List<Vector2> raw = new List<Vector2>((n - 1) * HighwaySubSteps + 1);
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 p0 = c[Mathf.Max(i - 1, 0)];
+                Vector2 p1 = c[i];
+                Vector2 p2 = c[i + 1];
+                Vector2 p3 = c[Mathf.Min(i + 2, n - 1)];
+                for (int k = 0; k < HighwaySubSteps; k++)
+                {
+                    float t = k / (float)HighwaySubSteps;
+                    float t2 = t * t, t3 = t2 * t;
+                    Vector2 p = 0.5f * ((2f * p1) + (-p0 + p2) * t +
+                                        (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+                                        (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+                    raw.Add(p);
+                }
+            }
+            raw.Add(c[n - 1]);
+
+            int count = raw.Count;
+            float[] sArr = new float[count];
+            for (int i = 1; i < count; i++) sArr[i] = sArr[i - 1] + Vector2.Distance(raw[i], raw[i - 1]);
+
+            List<HighwayPoint> pts = new List<HighwayPoint>(count);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 a = raw[Mathf.Max(i - 1, 0)];
+                Vector2 b = raw[Mathf.Min(i + 1, count - 1)];
+                Vector2 tan = b - a;
+                if (tan.sqrMagnitude < 1e-8f) tan = Vector2.up;
+                tan.Normalize();
+                Vector2 right = new Vector2(tan.y, -tan.x);
+                pts.Add(new HighwayPoint
+                {
+                    Pos = raw[i],
+                    Tangent = tan,
+                    Right = right,
+                    S = sArr[i],
+                    Height = HighwayHeightAt(sArr[i])
+                });
+            }
+            cachedHighway = pts;
+            return pts;
+        }
+
+        public static float HighwayTotalLength()
+        {
+            List<HighwayPoint> pts = SampleHighway();
+            return pts[pts.Count - 1].S;
+        }
+
+        public static HighwayPoint EvaluateHighway(List<HighwayPoint> pts, float s)
+        {
+            if (s <= pts[0].S) return pts[0];
+            int last = pts.Count - 1;
+            if (s >= pts[last].S) return pts[last];
+            for (int i = 0; i < last; i++)
+            {
+                if (pts[i + 1].S < s) continue;
+                float span = Mathf.Max(1e-5f, pts[i + 1].S - pts[i].S);
+                float t = Mathf.Clamp01((s - pts[i].S) / span);
+                Vector2 pos = Vector2.Lerp(pts[i].Pos, pts[i + 1].Pos, t);
+                Vector2 tan = Vector2.Lerp(pts[i].Tangent, pts[i + 1].Tangent, t).normalized;
+                if (tan.sqrMagnitude < 1e-5f) tan = pts[i].Tangent;
+                return new HighwayPoint
+                {
+                    Pos = pos,
+                    Tangent = tan,
+                    Right = new Vector2(tan.y, -tan.x),
+                    S = s,
+                    Height = HighwayHeightAt(s)
+                };
+            }
+            return pts[last];
+        }
+
+        // Y of the drivable highway surface for a given ground top height.
+        public static float HighwaySurfaceY(float groundY, float height)
+        {
+            return groundY + RoadLift + height;
+        }
+
+        // ---- long straight highway sampling ----
+
+        public static float LongHighwayHeightAtX(float x)
+        {
+            if (x <= LongHighwayRampUpStartX) return 0f;
+            if (x < LongHighwayRampUpEndX)
+                return LongHighwayDeckHeight * Smooth01((x - LongHighwayRampUpStartX) / (LongHighwayRampUpEndX - LongHighwayRampUpStartX));
+            if (x <= LongHighwayRampDownStartX) return LongHighwayDeckHeight;
+            if (x < LongHighwayRampDownEndX)
+                return LongHighwayDeckHeight * (1f - Smooth01((x - LongHighwayRampDownStartX) / (LongHighwayRampDownEndX - LongHighwayRampDownStartX)));
+            return 0f;
+        }
+
+        public static float LongHighwayHalfWidthAt(float s, float totalLength)
+        {
+            float edge = Mathf.Min(s, totalLength - s);
+            return Mathf.Lerp(LongHighwayEndHalfWidth, LongHighwayHalfWidth, Smooth01(edge / LongHighwayMergeLength));
+        }
+
+        public static List<HighwayPoint> SampleLongHighway()
+        {
+            if (cachedLongHighway != null) return cachedLongHighway;
+
+            Vector2[] c = LongHighwayControls;
+            int n = c.Length;
+            List<Vector2> raw = new List<Vector2>((n - 1) * LongHighwaySubSteps + 1);
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 p0 = c[Mathf.Max(i - 1, 0)];
+                Vector2 p1 = c[i];
+                Vector2 p2 = c[i + 1];
+                Vector2 p3 = c[Mathf.Min(i + 2, n - 1)];
+                for (int k = 0; k < LongHighwaySubSteps; k++)
+                {
+                    float t = k / (float)LongHighwaySubSteps;
+                    float t2 = t * t, t3 = t2 * t;
+                    Vector2 p = 0.5f * ((2f * p1) + (-p0 + p2) * t +
+                                        (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+                                        (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+                    raw.Add(p);
+                }
+            }
+            raw.Add(c[n - 1]);
+
+            int count = raw.Count;
+            float[] sArr = new float[count];
+            for (int i = 1; i < count; i++) sArr[i] = sArr[i - 1] + Vector2.Distance(raw[i], raw[i - 1]);
+
+            List<HighwayPoint> pts = new List<HighwayPoint>(count);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 a = raw[Mathf.Max(i - 1, 0)];
+                Vector2 b = raw[Mathf.Min(i + 1, count - 1)];
+                Vector2 tan = b - a;
+                if (tan.sqrMagnitude < 1e-8f) tan = Vector2.right;
+                tan.Normalize();
+                Vector2 right = new Vector2(tan.y, -tan.x);
+                pts.Add(new HighwayPoint
+                {
+                    Pos = raw[i],
+                    Tangent = tan,
+                    Right = right,
+                    S = sArr[i],
+                    Height = LongHighwayHeightAtX(raw[i].x)
+                });
+            }
+            cachedLongHighway = pts;
+            return pts;
+        }
+
+        public static float LongHighwayTotalLength()
+        {
+            List<HighwayPoint> pts = SampleLongHighway();
+            return pts[pts.Count - 1].S;
+        }
+
+        public static HighwayPoint EvaluateLongHighway(List<HighwayPoint> pts, float s)
+        {
+            if (s <= pts[0].S) return pts[0];
+            int last = pts.Count - 1;
+            if (s >= pts[last].S) return pts[last];
+            for (int i = 0; i < last; i++)
+            {
+                if (pts[i + 1].S < s) continue;
+                float span = Mathf.Max(1e-5f, pts[i + 1].S - pts[i].S);
+                float t = Mathf.Clamp01((s - pts[i].S) / span);
+                Vector2 pos = Vector2.Lerp(pts[i].Pos, pts[i + 1].Pos, t);
+                Vector2 tan = Vector2.Lerp(pts[i].Tangent, pts[i + 1].Tangent, t).normalized;
+                if (tan.sqrMagnitude < 1e-5f) tan = pts[i].Tangent;
+                return new HighwayPoint
+                {
+                    Pos = pos,
+                    Tangent = tan,
+                    Right = new Vector2(tan.y, -tan.x),
+                    S = s,
+                    Height = LongHighwayHeightAtX(pos.x)
+                };
+            }
+            return pts[last];
+        }
+
+        // ---- bumpy offroad terrain height (metres above ground, 0 at the edges) ----
+        static float OffroadHill(float x, float z, float cx, float cz, float amp, float sigma)
+        {
+            float dx = x - cx, dz = z - cz;
+            return amp * Mathf.Exp(-(dx * dx + dz * dz) / (2f * sigma * sigma));
+        }
+
+        static float OffroadRidge(float x, float z, float cx, float cz, float amp, float sigmaX, float sigmaZ)
+        {
+            float dx = x - cx, dz = z - cz;
+            return amp * Mathf.Exp(-(dx * dx / (2f * sigmaX * sigmaX) + dz * dz / (2f * sigmaZ * sigmaZ)));
+        }
+
+        public static float OffroadHeightAt(float x, float z)
+        {
+            float raw = OffroadHill(x, z, 352f, -46f, 2.4f, 16f)
+                      + OffroadHill(x, z, 398f, -56f, 4.3f, 15f)
+                      + OffroadHill(x, z, 432f, -33f, 2.9f, 11f)
+                      + OffroadHill(x, z, 476f, -48f, 4.8f, 17f)
+                      + OffroadHill(x, z, 500f, -66f, 2.2f, 10f)
+                      + OffroadRidge(x, z, 370f, -58f, 2.0f, 2.6f, 9f)
+                      + OffroadRidge(x, z, 414f, -24f, 2.0f, 2.2f, 7f)
+                      + OffroadRidge(x, z, 456f, -64f, 2.2f, 2.3f, 8f)
+                      + 0.22f * Mathf.Sin(x * 0.62f) * Mathf.Cos(z * 0.71f)
+                      + 0.12f * Mathf.Sin((x + z) * 1.13f);
+            float fx = Smooth01(Mathf.Min(x - OffroadXMin, OffroadXMax - x) / OffroadEdgeFade);
+            float fz = Smooth01(Mathf.Min(z - OffroadZMin, OffroadZMax - z) / OffroadEdgeFade);
+            return Mathf.Max(0f, raw * fx * fz);
+        }
+
+        public static bool InOffroadBounds(float x, float z)
+        {
+            return x >= OffroadXMin && x <= OffroadXMax && z >= OffroadZMin && z <= OffroadZMax;
+        }
+
+        // ---- grid helpers (shared with police patrol / chase) ----
+
+        public static bool IsCityBlock(float x0, float x1, float z0, float z1)
+        {
+            return x0 >= -38f - 0.1f && x1 <= 42f + 0.1f && z0 >= -50f - 0.1f && z1 <= 30f + 0.1f;
+        }
+
+        public static int NodeCount { get { return RoadX.Length * RoadZ.Length; } }
+
+        public static int NodeId(int ix, int iz) { return iz * RoadX.Length + ix; }
+
+        public static Vector3 NodeWorld(int id)
+        {
+            int nx = RoadX.Length;
+            int ix = Mathf.Clamp(id % nx, 0, nx - 1);
+            int iz = Mathf.Clamp(id / nx, 0, RoadZ.Length - 1);
+            return new Vector3(RoadX[ix], 0f, RoadZ[iz]);
+        }
+
+        public static int NearestNodeId(float x, float z)
+        {
+            int bi = 0, bj = 0;
+            float best = float.MaxValue;
+            for (int i = 0; i < RoadX.Length; i++)
+            for (int j = 0; j < RoadZ.Length; j++)
+            {
+                float dx = RoadX[i] - x, dz = RoadZ[j] - z;
+                float d = dx * dx + dz * dz;
+                if (d < best) { best = d; bi = i; bj = j; }
+            }
+            return NodeId(bi, bj);
+        }
+
+        // Snap an arbitrary point onto the nearest road centreline (grid streets only).
+        // axisOut 0 = X-running road (tangent +X), 1 = Z-running road (tangent +Z).
+        public static Vector3 ProjectToRoad(float x, float z, out int axisOut)
+        {
+            float best = float.MaxValue;
+            float bx = 0f, bz = 0f;
+            int axis = 0;
+            float cx = Mathf.Clamp(x, RoadX[0], RoadX[RoadX.Length - 1]);
+            for (int j = 0; j < RoadZ.Length; j++)
+            {
+                float d = Mathf.Abs(z - RoadZ[j]);
+                if (d < best) { best = d; bx = cx; bz = RoadZ[j]; axis = 0; }
+            }
+            float cz = Mathf.Clamp(z, RoadZ[0], RoadZ[RoadZ.Length - 1]);
+            for (int i = 0; i < RoadX.Length; i++)
+            {
+                float d = Mathf.Abs(x - RoadX[i]);
+                if (d < best) { best = d; bx = RoadX[i]; bz = cz; axis = 1; }
+            }
+            axisOut = axis;
+            return new Vector3(bx, 0f, bz);
+        }
+
+        // First step from `from` to `goal` along the 4-connected grid (BFS, deterministic).
+        public static int NextStepToward(int from, int goal)
+        {
+            if (from == goal) return from;
+            int nx = RoadX.Length, nz = RoadZ.Length, total = nx * nz;
+            int[] prev = new int[total];
+            for (int i = 0; i < total; i++) prev[i] = -1;
+            int[] queue = new int[total];
+            int head = 0, tail = 0;
+            queue[tail++] = from;
+            prev[from] = from;
+            while (head < tail)
+            {
+                int cur = queue[head++];
+                if (cur == goal) break;
+                int cx = cur % nx, cz = cur / nx;
+                for (int d = 0; d < 4; d++)
+                {
+                    int nxi = cx + (d == 0 ? 1 : d == 1 ? -1 : 0);
+                    int nzi = cz + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                    if (nxi < 0 || nxi >= nx || nzi < 0 || nzi >= nz) continue;
+                    int nb = nzi * nx + nxi;
+                    if (prev[nb] != -1) continue;
+                    prev[nb] = cur;
+                    queue[tail++] = nb;
+                }
+            }
+            if (prev[goal] == -1) return from;
+            int step = goal;
+            while (prev[step] != from && prev[step] != step) step = prev[step];
+            return step;
+        }
+    }
+}

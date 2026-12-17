@@ -1,0 +1,2292 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using PlayFab.ClientModels;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UI;
+
+namespace CassPrototype.EditorTools
+{
+    // Temporary batch smoke test. Drives MonoBehaviour Update methods directly
+    // because batchmode never ticks the player loop in play mode.
+    public static class CassPlaySmokeTest
+    {
+        static int stage;
+        static float stageTime;
+        static float startTime;
+        static int failures;
+        static Keyboard kb;
+        static Mouse mouse;
+        static PlayerController pc;
+        static ScooterController sc;
+        static CashLevelSystem eco;
+        static LightingController lc;
+        static PauseMenu pause;
+        static HUDStatsUI hud;
+        static PlayerRig rig; static GameAudio audio; static int StepDebug;
+        static CassNetwork net; static CassNetworkUI netUi; static ScooterCustomise custom;
+        static CassMinimap mini;
+        static HudCustomiser hudCustom;
+        static PoliceManager police;
+        static GameObject[] envRoots;
+
+        static MethodInfo pcUpdate, scUpdate, rigUpdate, hudUpdate, toggleMount, scToggleTrick, scAwardTrick, audioUpdate, textUpdate, miniUpdate, netUpdate, netHandlePosition, hudCustomUpdate;
+
+        public static void Run()
+        {
+            EditorSceneManager.OpenScene("Assets/Scenes/Loading.unity", OpenSceneMode.Single);
+            LoadingScreen loadCheck = Object.FindFirstObjectByType<LoadingScreen>();
+            Check(loadCheck != null && loadCheck.gameScene == "SampleScene" && loadCheck.duration >= 5f && loadCheck.duration <= 10f,
+                "loading screen 5-10s 0-100 duration=" + (loadCheck != null ? loadCheck.duration.ToString("0.0") : "missing") + "s");
+            EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
+            CassNetwork.AutoConnectEnabled = false; // batch smoke never dials live Photon / PlayFab
+            PlayerPrefs.DeleteKey(ScooterCustomise.PrefCustomised);
+            PlayerPrefs.DeleteKey(ScooterCustomise.PrefRed);
+            PlayerPrefs.DeleteKey(ScooterCustomise.PrefGreen);
+            PlayerPrefs.DeleteKey(ScooterCustomise.PrefBlue);
+            PlayerPrefs.DeleteKey(ScooterCustomise.PrefMetallic);
+            HudCustomiser.DeleteAllPrefs();
+            PlayerPrefs.Save();
+            stage = 0; stageTime = 0f; failures = 0;
+            startTime = (float)EditorApplication.timeSinceStartup;
+            EditorApplication.update += Tick;
+            EditorApplication.EnterPlaymode();
+            Debug.Log("[SMOKE] requested play mode");
+        }
+
+        static void Check(bool cond, string msg)
+        {
+            if (cond) Debug.Log("[SMOKE] PASS " + msg);
+            else { failures++; Debug.LogError("[SMOKE] FAIL " + msg); }
+        }
+
+        static void SetField(object obj, string name, object value)
+        {
+            FieldInfo f = obj.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+            if (f != null) f.SetValue(obj, value);
+        }
+
+        // Puts the scooter at a known wheelie angle mid-attempt so trick checks stay deterministic.
+        static void SetWheelie(float deg)
+        {
+            SetField(sc, "wheelieDeg", deg);
+            SetField(sc, "wheelieRate", 0f);
+            SetField(sc, "loopout", false);
+            SetField(sc, "lockout", false);
+            SetField(sc, "wheelieAnnounced", false);
+            SetField(sc, "wheelieLatched", false);
+        }
+
+        static void SetStage(int s)
+        {
+            stage = s;
+            stageTime = (float)EditorApplication.timeSinceStartup;
+        }
+
+        static void InvokeArgs(MethodInfo mi, object target, params object[] args)
+        {
+            try { mi.Invoke(target, args); }
+            catch (TargetInvocationException e) { Check(false, "exception in " + mi.Name + ": " + e.InnerException); }
+        }
+
+        static void Invoke(MethodInfo mi, object target)
+        {
+            try { mi.Invoke(target, null); }
+            catch (TargetInvocationException e) { Check(false, "exception in " + mi.Name + ": " + e.InnerException); }
+        }
+
+        // Advances the game deterministically: queue input, process InputSystem,
+        // run Physics sync + Update on the gameplay scripts for n frames at 60 Hz.
+        static void Step(int frames, KeyboardState? ks = null, MouseState? ms = null)
+        {
+            if (ks.HasValue) InputSystem.QueueStateEvent(kb, ks.Value);
+            if (ms.HasValue) InputSystem.QueueStateEvent(mouse, ms.Value);
+            for (int i = 0; i < frames; i++)
+            {
+                if (i == 0) InputSystem.Update();
+                Physics.SyncTransforms();
+                Invoke(pcUpdate, pc);
+                Invoke(scUpdate, sc);
+                Invoke(rigUpdate, rig);
+                Physics.SyncTransforms();
+            }
+        }
+
+        static void Tick()
+        {
+            float now = (float)EditorApplication.timeSinceStartup;
+            if (now - startTime > 90f)
+            {
+                Debug.LogError("[SMOKE] TIMEOUT at stage " + stage);
+                failures++;
+                Finish();
+                return;
+            }
+
+            if (stage == 99)
+            {
+                if (!EditorApplication.isPlaying)
+                {
+                    EditorApplication.update -= Tick;
+                    Debug.Log("[SMOKE] DONE failures=" + failures);
+                    EditorApplication.Exit(failures == 0 ? 0 : 1);
+                }
+                return;
+            }
+
+            if (!EditorApplication.isPlaying) return; if (Time.captureDeltaTime == 0f) Time.captureDeltaTime = 1f / 60f;
+
+            if (pc == null)
+            {
+                if (now - startTime < 2.5f || Time.deltaTime < 0.015f) return; // let real frames tick so captureDeltaTime applies
+                pc = Object.FindFirstObjectByType<PlayerController>();
+                sc = Object.FindFirstObjectByType<ScooterController>();
+                eco = Object.FindFirstObjectByType<CashLevelSystem>();
+                lc = Object.FindFirstObjectByType<LightingController>();
+                pause = Object.FindFirstObjectByType<PauseMenu>();
+                hud = Object.FindFirstObjectByType<HUDStatsUI>();
+                rig = Object.FindFirstObjectByType<PlayerRig>();
+                audio = Object.FindFirstObjectByType<GameAudio>();
+                pcUpdate = typeof(PlayerController).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                scUpdate = typeof(ScooterController).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                rigUpdate = typeof(PlayerRig).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+                hudUpdate = typeof(HUDStatsUI).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                toggleMount = typeof(PlayerController).GetMethod("ToggleMount", BindingFlags.NonPublic | BindingFlags.Instance);
+                scToggleTrick = typeof(ScooterController).GetMethod("ToggleArmTrick", BindingFlags.NonPublic | BindingFlags.Instance);
+                scAwardTrick = typeof(ScooterController).GetMethod("AwardTrick", BindingFlags.NonPublic | BindingFlags.Instance);
+                audioUpdate = typeof(GameAudio).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                net = Object.FindFirstObjectByType<CassNetwork>();
+                netUi = Object.FindFirstObjectByType<CassNetworkUI>();
+                custom = Object.FindFirstObjectByType<ScooterCustomise>();
+                hudCustom = Object.FindFirstObjectByType<HudCustomiser>();
+                mini = Object.FindFirstObjectByType<CassMinimap>();
+                textUpdate = typeof(CassTextField).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                miniUpdate = typeof(CassMinimap).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                netUpdate = typeof(CassNetwork).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                netHandlePosition = typeof(CassNetwork).GetMethod("HandlePositionEvent", BindingFlags.NonPublic | BindingFlags.Instance);
+                hudCustomUpdate = typeof(HudCustomiser).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                kb = InputSystem.AddDevice<Keyboard>("TestKeyboard");
+                mouse = InputSystem.AddDevice<Mouse>("TestMouse");
+                // clean economy for deterministic numbers
+                PlayerPrefs.DeleteKey("cass.cash"); PlayerPrefs.DeleteKey("cass.level"); PlayerPrefs.DeleteKey("cass.xp");
+                eco.ResetProgress();
+                GameSettings.PlayerHeight = 1.45f;
+                Debug.Log("[SMOKE] dt at script start=" + Time.deltaTime.ToString("0.0000"));
+                try { RunScript(); } catch (System.Exception e) { Check(false, "RunScript threw: " + e); Finish(); }
+                return;
+            }
+        }
+
+        static void RunScript()
+        {
+            // Deterministic settings baseline; PlayerPrefs may hold values from earlier runs.
+            GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;
+            GameSettings.AccelerationSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.PoliceMode = PoliceMode.OFF;
+            GameSettings.Theme = TimeTheme.DAY;
+            GameSettings.PlayerHeight = GameSettings.DEFAULT_HEIGHT_M;
+            GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
+            GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
+            GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
+            GameSettings.SfxVolume = GameSettings.DEFAULT_SFX_VOLUME;
+            GameSettings.UpdateLogVisible = true;
+            HudCustomiser.DeleteAllPrefs();
+            HudCustomiser.ReloadFromStorage();
+            police = Object.FindFirstObjectByType<PoliceManager>();
+            if (police != null) police.ApplyMode();
+            Check(police != null && police.ActiveUnits == 0, "police OFF clears the fleet before driving tests");
+            // The legacy driving blocks were calibrated on the bare ground cube; park the baked
+            // map geometry here and bring it back for the map-environment checks at the end.
+            SetEnvActive(false);
+            Check(pc != null && sc != null && eco != null && lc != null && hud != null && rig != null,
+                "components found pc/sc/eco/lc/hud/rig");
+            Check(pc.cameraTransform != null && pc.cameraTransform.parent == pc.transform, "camera parented to Player");
+            Check(pc.cameraTransform.localPosition.y > 1.2f, "camera eye height local=" + pc.cameraTransform.localPosition.ToString("0.00"));
+            Check(pc.cameraTransform.GetComponent<Camera>().fieldOfView > 65f, "camera fov=" + pc.cameraTransform.GetComponent<Camera>().fieldOfView);
+            Check(pc.transform.position.y > 0.01f && pc.transform.position.y < 0.5f, "player on ground y=" + pc.transform.position.y.ToString("0.000"));
+            Check(pc.GetComponent<CharacterController>().enabled, "CharacterController enabled on foot");
+            Check(rig.modelRoot != null && rig.modelRoot.name == "PLAYER_MODEL", "rig.modelRoot points to PLAYER_MODEL");
+            Check(rig.modelRoot.GetComponentsInChildren<Renderer>(true).Length >= 1, "stickman renderers present=" + rig.modelRoot.GetComponentsInChildren<Renderer>(true).Length);
+            Check(rig.rootBone == null && rig.head == null, "no Gilla bones wired (static stickman)");
+            Check(rig.HandsReady, "static hand pose ready (readable mesh, 2 arm islands)");
+            Check(rig.leftGrip != null && rig.rightGrip != null, "GRIP_L / GRIP_R anchors wired to PlayerRig");
+            Check(rig.LegsReady, "static leg stance ready (2 leg islands + foot balls)");
+            Check(audio != null && audio.HasClips && audioUpdate != null, "GameAudio wired with procedural clips");
+
+            // ---- third person toggle (V) on foot ----
+            Step(1, new KeyboardState(Key.V));
+            Check(pc.ThirdPerson, "V toggles third person on foot");
+            Step(30, new KeyboardState());
+            Check(pc.ThirdPersonBlend > 0.9f, "third person blend settles " + pc.ThirdPersonBlend.ToString("0.00"));
+            Check(pc.cameraTransform.localPosition.z < -1.5f, "third person camera pulls behind player z=" + pc.cameraTransform.localPosition.z.ToString("0.00"));
+            Check(pc.cameraTransform.localPosition.y > 1.5f, "third person camera lifts above pivot y=" + pc.cameraTransform.localPosition.y.ToString("0.00"));
+            Check(Vector3.Dot(pc.transform.position - pc.cameraTransform.position, pc.cameraTransform.forward) > 0f, "third person camera looks at player");
+            Step(1, new KeyboardState(Key.V));
+            Check(!pc.ThirdPerson, "V toggles back to first person");
+            Step(30, new KeyboardState());
+            Check(pc.ThirdPersonBlend <= 0f && Mathf.Abs(pc.cameraTransform.localPosition.z - pc.baseEyeForward) < 0.02f, "first person eye restored z=" + pc.cameraTransform.localPosition.z.ToString("0.00"));
+
+            // scooter resting: rear tyre on ground
+            Transform rearPivot = sc.rearWheelPivot;
+            float minY = 999f;
+            foreach (Renderer r in rearPivot.GetComponentsInChildren<Renderer>(true)) minY = Mathf.Min(minY, r.bounds.min.y);
+            Check(Mathf.Abs(minY - sc.GroundHeight) < 0.04f, "rear tyre on ground minY=" + minY.ToString("0.000") + " groundY=" + sc.GroundHeight.ToString("0.000"));
+            Transform frontPivot = sc.frontWheelPivot;
+            float fminY = 999f;
+            foreach (Renderer r in frontPivot.GetComponentsInChildren<Renderer>(true)) fminY = Mathf.Min(fminY, r.bounds.min.y);
+            Check(Mathf.Abs(fminY - sc.GroundHeight) < 0.04f, "front tyre on ground minY=" + fminY.ToString("0.000"));
+
+
+            // ---- mount (E path calls ToggleMount) ----
+            Invoke(toggleMount, pc);
+            Step(2, new KeyboardState());
+            Check(pc.IsMounted && pc.transform.parent == sc.rideAnchor, "E mounts player onto RIDE_ANCHOR parent=" + (pc.transform.parent != null ? pc.transform.parent.name : "null"));
+            Check(pc.transform.localPosition.sqrMagnitude < 0.0001f, "mounted player at deck local zero");
+            Check(sc.IsMounted, "scooter IsMounted");
+            Step(3, new KeyboardState());
+            Check(!pc.GetComponent<CharacterController>().enabled, "CharacterController disabled while mounted");
+
+            // ---- third person while mounted ----
+            Step(1, new KeyboardState(Key.V));
+            Check(pc.ThirdPerson, "V toggles third person while mounted");
+            Step(45, new KeyboardState());
+            Check(pc.ThirdPersonBlend > 0.9f, "mounted third person blend " + pc.ThirdPersonBlend.ToString("0.00"));
+            Check(pc.cameraTransform.localPosition.z < -1.5f, "mounted third person camera behind z=" + pc.cameraTransform.localPosition.z.ToString("0.00"));
+            Step(1, new KeyboardState(Key.V));
+            Step(45, new KeyboardState());
+            Check(!pc.ThirdPerson && pc.ThirdPersonBlend <= 0f, "V returns to first person while mounted");
+
+            // ---- mounted camera free-look ----
+            float camYaw0 = pc.cameraTransform.localEulerAngles.y;
+            Step(10, new KeyboardState(), new MouseState { delta = new Vector2(120f, 30f) });
+            float camYaw1 = pc.cameraTransform.localEulerAngles.y;
+            float camPitch = pc.cameraTransform.localEulerAngles.x;
+            if (camYaw1 > 180f) camYaw1 -= 360f;
+            if (camPitch > 180f) camPitch -= 360f;
+            Check(Mathf.Abs(camYaw1) > 5f, "mounted mouse X turns camera localYaw=" + camYaw1.ToString("0.0"));
+            Check(Mathf.Abs(camPitch) > 1f, "mounted mouse Y pitches camera localPitch=" + camPitch.ToString("0.0"));
+
+            // ---- ALT frees the mouse for chat / rooms without moving the camera ----
+            SetField(pc, "lookYaw", 0f);
+            SetField(pc, "pitch", 0f);
+            SetField(pc, "lookIdle", 0f);
+            pc.cameraTransform.localRotation = Quaternion.identity;
+            Step(1, new KeyboardState());
+            float freeCamYaw = pc.cameraTransform.localEulerAngles.y;
+            float freeCamPitch = pc.cameraTransform.localEulerAngles.x;
+            Step(1, new KeyboardState(Key.LeftAlt));
+            Check(pc.CursorFree, "ALT toggles the cursor free for chat / rooms");
+            Step(1, new KeyboardState());
+            Step(10, new KeyboardState(), new MouseState { delta = new Vector2(160f, 45f) });
+            Check(pc.CursorFree &&
+                  Mathf.Abs(Mathf.DeltaAngle(freeCamYaw, pc.cameraTransform.localEulerAngles.y)) < 0.01f &&
+                  Mathf.Abs(Mathf.DeltaAngle(freeCamPitch, pc.cameraTransform.localEulerAngles.x)) < 0.01f,
+                "ALT free mouse: mouse movement does not turn the camera yaw=" + pc.cameraTransform.localEulerAngles.y.ToString("0.00"));
+            Step(1, new KeyboardState(Key.LeftAlt));
+            Check(!pc.CursorFree, "ALT again locks the mouse back to camera look");
+            Step(1, new KeyboardState());
+            float relockYaw = pc.cameraTransform.localEulerAngles.y;
+            Step(10, new KeyboardState(), new MouseState { delta = new Vector2(80f, 0f) });
+            Check(Mathf.Abs(Mathf.DeltaAngle(relockYaw, pc.cameraTransform.localEulerAngles.y)) > 3f,
+                "mouse look resumes after ALT relock yaw=" + pc.cameraTransform.localEulerAngles.y.ToString("0.0"));
+
+            // ---- hands land on the handlebar grips ----
+            Step(45, new KeyboardState());
+            Check(rig.HandAOnBars && rig.HandBOnBars, "both hands on bars while mounted");
+            float handAGrip = Mathf.Min(Vector3.Distance(rig.HandAWorld, rig.leftGrip.position), Vector3.Distance(rig.HandAWorld, rig.rightGrip.position));
+            float handBGrip = Mathf.Min(Vector3.Distance(rig.HandBWorld, rig.leftGrip.position), Vector3.Distance(rig.HandBWorld, rig.rightGrip.position));
+            Check(handAGrip < 0.10f && handBGrip < 0.10f, "hand tips on grips distA=" + handAGrip.ToString("0.000") + " distB=" + handBGrip.ToString("0.000"));
+
+            // ---- staggered foot stance: front foot on deck, rear foot on the foot rest ----
+            Check(rig.FrontFootOnDeck && rig.RearFootOnRest && !rig.FrontLegHanging, "stance active: front on deck, rear on foot rest");
+            float frontDeckDist = Vector3.Distance(rig.FrontFootWorld, rig.DeckFootTarget);
+            float rearRestDist = Vector3.Distance(rig.RearFootWorld, rig.RestFootTarget);
+            Check(frontDeckDist < 0.03f && rearRestDist < 0.03f, "feet planted distFront=" + frontDeckDist.ToString("0.000") + " distRear=" + rearRestDist.ToString("0.000"));
+            Check(rig.DeckFootTarget.z < rig.RestFootTarget.z, "front foot is forward of rear foot dz=" + (rig.DeckFootTarget.z - rig.RestFootTarget.z).ToString("0.00"));
+            Check(Mathf.Abs(rig.DeckFootTarget.y - (pc.transform.position.y + 0.0345f)) < 0.02f &&
+                  Mathf.Abs(rig.RestFootTarget.y - (pc.transform.position.y + 0.1655f)) < 0.02f,
+                "deck target y=" + rig.DeckFootTarget.y.ToString("0.000") + " rest target y=" + rig.RestFootTarget.y.ToString("0.000") + " rootY=" + pc.transform.position.y.ToString("0.000"));
+            Check(Mathf.Abs(rig.RearFootWorld.x - 2.070f) < 0.03f, "rear foot centred on the foot rest x=" + rig.RearFootWorld.x.ToString("0.000"));
+
+            // ---- accelerate + wheelie ----
+            // Default drive is 40 (slower than the 70 stock), so give the scooter
+            // enough runway to clear wheelieMinSpeed before testing the lift.
+            Step(120, new KeyboardState(Key.W));
+            Check(sc.CurrentKmh > 12f, "W accelerates speed=" + sc.CurrentKmh.ToString("0.0") + " km/h");
+
+            // shift + W lifts the front
+            float maxTheta = 0f;
+            float maxSpeed = 0f;
+            bool sawHang = false;
+            float maxDeckGap = 0f;
+            float maxRearDrift = 0f;
+            for (int i = 0; i < 40; i++)
+            {
+                Step(1, new KeyboardState(Key.W, Key.LeftShift));
+                maxTheta = Mathf.Max(maxTheta, sc.WheelieAngle);
+                maxSpeed = Mathf.Max(maxSpeed, sc.CurrentKmh);
+                if (rig.FrontLegHanging)
+                {
+                    sawHang = true;
+                    maxDeckGap = Mathf.Max(maxDeckGap, Vector3.Distance(rig.FrontFootWorld, rig.DeckFootTarget));
+                    maxRearDrift = Mathf.Max(maxRearDrift, Vector3.Distance(rig.RearFootWorld, rig.RestFootTarget));
+                }
+            }
+            Check(maxTheta > 20f, "Shift+W lifts front wheel theta=" + maxTheta.ToString("0.0") + " deg speed=" + maxSpeed.ToString("0.0") + " km/h");
+            Check(sawHang, "wheelie makes the deck leg hang off");
+            Check(maxDeckGap > 0.15f, "hanging foot leaves the deck gap=" + maxDeckGap.ToString("0.000"));
+            Check(maxRearDrift < 0.05f, "rear foot stays planted on the rest during wheelie drift=" + maxRearDrift.ToString("0.000"));
+            Check(eco.Multiplier > 1.05f, "wheelie charges multiplier x" + eco.Multiplier.ToString("0.00"));
+            Check(eco.Cash + eco.PendingCash > 0f && eco.Xp > 0f, "wheelie pays cash=" + (eco.Cash + eco.PendingCash).ToString("0.00") + " xp=" + eco.Xp.ToString("0.0"));
+            Check(Mathf.Approximately(CashLevelSystem.DEFAULT_MULTIPLIER_CAP, 2.0f) &&
+                  Mathf.Approximately(CashLevelSystem.ONE_HANDER_MULTIPLIER_CAP, 2.2f) &&
+                  Mathf.Approximately(CashLevelSystem.NO_HANDER_MULTIPLIER_CAP, 2.5f),
+                "multiplier caps defined: default 2.0x / one-hander 2.2x / no-hander 2.5x");
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.DEFAULT_MULTIPLIER_CAP),
+                "default multiplier cap is 2.0x got x" + eco.MultiplierCap.ToString("0.00"));
+            Check(eco.Multiplier <= CashLevelSystem.DEFAULT_MULTIPLIER_CAP + 0.001f,
+                "wheelie multiplier stays under the default 2.0x cap x" + eco.Multiplier.ToString("0.00"));
+
+            // trick: 1 -> one-hander while wheelieing (cap rises to 2.2x)
+            float heatBeforeTrick = eco.Heat;
+            int cashBeforeTrick = eco.Cash;
+            InvokeArgs(scToggleTrick, sc, ArmPose.ONE_HANDER, "ONE-HANDER", 1.0f);
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.Arms == ArmPose.ONE_HANDER, "1 toggles ONE_HANDER arm pose");
+            Step(4, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.HandAOnBars && !rig.HandBOnBars, "one-hander keeps one hand on the bars");
+            Check(eco.Heat > heatBeforeTrick + 0.2f, "one-hander adds multiplier heat " + heatBeforeTrick.ToString("0.00") + " -> " + eco.Heat.ToString("0.00"));
+            Check(eco.Cash > cashBeforeTrick, "one-hander pays trick cash " + cashBeforeTrick + " -> " + eco.Cash);
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.ONE_HANDER_MULTIPLIER_CAP),
+                "one-hander raises multiplier cap to 2.2x got x" + eco.MultiplierCap.ToString("0.00"));
+            Check(eco.Heat <= eco.MultiplierCap - 1f + 0.001f,
+                "one-hander heat clamped to its 2.2x cap heat=" + eco.Heat.ToString("0.00"));
+            Check(rig.modelRoot.localRotation != Quaternion.identity || Time.frameCount == 0, "modelRoot poses for trick rot=" + rig.modelRoot.localEulerAngles.ToString("0.0"));
+
+            // 2 -> no-hander (cap rises to 2.5x)
+            InvokeArgs(scToggleTrick, sc, ArmPose.NO_HANDER, "NO-HANDER", 1.6f);
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.Arms == ArmPose.NO_HANDER, "2 toggles NO_HANDER");
+            Step(4, new KeyboardState(Key.W, Key.LeftShift));
+            Check(!rig.HandAOnBars && !rig.HandBOnBars, "no-hander takes both hands off the bars");
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.NO_HANDER_MULTIPLIER_CAP),
+                "no-hander raises multiplier cap to 2.5x got x" + eco.MultiplierCap.ToString("0.00"));
+            Check(eco.Heat <= eco.MultiplierCap - 1f + 0.001f,
+                "no-hander heat clamped to its 2.5x cap heat=" + eco.Heat.ToString("0.00") + " mult=x" + eco.Multiplier.ToString("0.00"));
+
+            // 3 -> feet swap: stance flips, adds zero heat / cash / cap, overlaps no-hander.
+            SetWheelie(30f);
+            float heatBeforeFeet = eco.Heat;
+            int cashBeforeFeet = eco.Cash;
+            float capBeforeFeet = eco.MultiplierCap;
+            rig.ToggleFeetSwap();
+            Check(rig.FeetSwapped, "3 toggles FeetSwapped");
+            Check(Mathf.Approximately(eco.Heat, heatBeforeFeet) && eco.Cash == cashBeforeFeet &&
+                  Mathf.Approximately(eco.MultiplierCap, capBeforeFeet),
+                "feet swap adds no heat, cash or multiplier cap heat=" + heatBeforeFeet.ToString("0.00") + "->" + eco.Heat.ToString("0.00") +
+                " cash=" + cashBeforeFeet + "->" + eco.Cash + " cap=x" + eco.MultiplierCap.ToString("0.00"));
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+            float swapYaw = rig.modelRoot.localRotation.eulerAngles.y;
+            Check(Mathf.Abs(Mathf.DeltaAngle(0f, swapYaw)) < 20f, "feet swap does not spin the model, stance swaps instead yaw=" + swapYaw.ToString("0.00"));
+            Step(10, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.FeetSwapped && rig.StanceActive && rig.FrontLegHanging && rig.RearFootOnRest && !rig.DeckLegIsLeft,
+                "feet swap flips the wheelie stance: right leg takes the deck role (hanging), left leg stays on the rest");
+            float swapDeckGap = Vector3.Distance(rig.RightFootWorld, rig.DeckFootTarget);
+            float swapRestDist = Vector3.Distance(rig.LeftFootWorld, rig.RestFootTarget);
+            Check(swapDeckGap > 0.15f && swapRestDist < 0.04f,
+                "swapped feet in wheelie: right hangs off deck gap=" + swapDeckGap.ToString("0.000") + " left planted on rest=" + swapRestDist.ToString("0.000"));
+            Check(!rig.HandAOnBars && !rig.HandBOnBars, "feet swap overlaps no-hander: hands stay off the bars");
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.NO_HANDER_MULTIPLIER_CAP),
+                "feet swap keeps the no-hander 2.5x cap got x" + eco.MultiplierCap.ToString("0.00"));
+
+            // overlap the other way: one-hander while feet are still swapped.
+            InvokeArgs(scToggleTrick, sc, ArmPose.ONE_HANDER, "ONE-HANDER", 1.0f);
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+            Step(6, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.Arms == ArmPose.ONE_HANDER && rig.HandAOnBars && !rig.HandBOnBars && rig.FeetSwapped &&
+                  rig.StanceActive && !rig.DeckLegIsLeft,
+                "one-hander overlaps feet swap (one hand on bars + swapped stance)");
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.ONE_HANDER_MULTIPLIER_CAP),
+                "one-hander + feet swap cap is 2.2x got x" + eco.MultiplierCap.ToString("0.00"));
+            Check(eco.Heat <= CashLevelSystem.ONE_HANDER_MULTIPLIER_CAP - 1f + 0.001f,
+                "one-hander + feet swap heat clamped to 1.2 heat=" + eco.Heat.ToString("0.00"));
+
+            // arms back to normal: both hands on bars, stance stays swapped, cap back to 2.0x.
+            InvokeArgs(scToggleTrick, sc, ArmPose.ONE_HANDER, "ONE-HANDER", 1.0f);
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+            Check(rig.Arms == ArmPose.NORMAL && rig.HandAOnBars && rig.HandBOnBars && rig.FeetSwapped &&
+                  rig.StanceActive && !rig.DeckLegIsLeft,
+                "normal arms overlap swapped stance (both hands on bars + swapped legs)");
+            Check(Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.DEFAULT_MULTIPLIER_CAP),
+                "normal arms drop cap back to 2.0x got x" + eco.MultiplierCap.ToString("0.00"));
+            Step(1, new KeyboardState(Key.W, Key.LeftShift, Key.Digit3));
+            Check(!rig.FeetSwapped && rig.DeckLegIsLeft, "3 toggles feet swap back (left leg takes the deck role) swapped=" + rig.FeetSwapped);
+            Step(2, new KeyboardState(Key.W, Key.LeftShift));
+
+            // release W (keep Shift): gravity drops front
+            float thetaBeforeRelease = sc.WheelieAngle;
+            for (int i = 0; i < 45; i++) Step(1, new KeyboardState(Key.LeftShift));
+            Check(sc.WheelieAngle < thetaBeforeRelease - 3f, "releasing W lets front fall " + thetaBeforeRelease.ToString("0.0") + " -> " + sc.WheelieAngle.ToString("0.0"));
+
+            // Shift+W lift again, S rear brake slams down
+            for (int i = 0; i < 30; i++) Step(1, new KeyboardState(Key.W, Key.LeftShift));
+            float lifted = sc.WheelieAngle;
+            for (int i = 0; i < 20; i++) Step(1, new KeyboardState(Key.S, Key.LeftShift));
+            Check(lifted > 10f && sc.WheelieAngle < lifted - 5f, "S while Shift slams front down " + lifted.ToString("0.0") + " -> " + sc.WheelieAngle.ToString("0.0"));
+
+            // ---- shift latch: once Shift+W lifts the front, W alone keeps it up ----
+            Step(2, new KeyboardState());
+            SetWheelie(0f);
+            Step(90, new KeyboardState(Key.W));
+            bool latchedNow = false;
+            float latchTheta = 0f;
+            for (int i = 0; i < 45; i++)
+            {
+                Step(1, new KeyboardState(Key.W, Key.LeftShift));
+                if (sc.WheelieLatched)
+                {
+                    latchedNow = true;
+                    latchTheta = sc.WheelieAngle;
+                    break;
+                }
+            }
+            Check(latchedNow && latchTheta > 8f, "Shift+W latches the wheelie theta=" + latchTheta.ToString("0.0"));
+            float minLatchTheta = 999f;
+            for (int i = 0; i < 25; i++)
+            {
+                Step(1, new KeyboardState(Key.W));
+                minLatchTheta = Mathf.Min(minLatchTheta, sc.WheelieAngle);
+            }
+            float heldTheta = sc.WheelieAngle;
+            Check(sc.WheelieLatched && heldTheta > 8f && minLatchTheta > latchTheta - 6f,
+                "releasing Shift keeps the wheelie up on W alone min=" + minLatchTheta.ToString("0.0") + " now=" + heldTheta.ToString("0.0"));
+            for (int i = 0; i < 50; i++) Step(1, new KeyboardState());
+            Check(!sc.WheelieLatched && sc.WheelieAngle < heldTheta - 5f,
+                "releasing W drops the latched wheelie " + heldTheta.ToString("0.0") + " -> " + sc.WheelieAngle.ToString("0.0"));
+
+            // steering turns the scooter and steering pivot
+            Step(10, new KeyboardState(Key.W));
+            float yawBefore = sc.transform.eulerAngles.y;
+            for (int i = 0; i < 45; i++) Step(1, new KeyboardState(Key.W, Key.D));
+            Check(Mathf.Abs(Mathf.DeltaAngle(yawBefore, sc.transform.eulerAngles.y)) > 15f, "D steers yaw " + yawBefore.ToString("0") + " -> " + sc.transform.eulerAngles.y.ToString("0"));
+            Check(Mathf.Abs(sc.steeringPivot.localEulerAngles.y) > 5f || sc.steeringPivot.localEulerAngles.y > 355f, "steering pivot turns=" + sc.steeringPivot.localEulerAngles.y.ToString("0.0"));
+
+            // ---- 4: HANDLEBAR STAND - climb on the bars, T-pose balance, keep riding ----
+            Step(2, new KeyboardState());
+            SetWheelie(0f);
+            InvokeArgs(scToggleTrick, sc, ArmPose.ONE_HANDER, "ONE-HANDER", 1.0f);
+            Step(2, new KeyboardState(Key.W));
+            Check(rig.Arms == ArmPose.ONE_HANDER, "one-hander set before the handlebar stand");
+            float hbSpeedBefore = sc.CurrentKmh;
+            Step(1, new KeyboardState(Key.W, Key.Digit4));
+            Step(1, new KeyboardState(Key.W));
+            Check(rig.HandlebarStand && sc.HandlebarStandActive, "4 toggles HANDLEBAR STAND");
+            Check(rig.Arms == ArmPose.NORMAL && Mathf.Approximately(eco.MultiplierCap, CashLevelSystem.DEFAULT_MULTIPLIER_CAP),
+                "handlebar stand clears arm tricks and returns the 2.0x base cap got x" + eco.MultiplierCap.ToString("0.00"));
+            Step(70, new KeyboardState(Key.W));
+            Vector3 hbRoot = pc.transform.localPosition;
+            Check(hbRoot.y > 1.15f && hbRoot.z > 0.20f, "rider climbs onto the handlebars local=" + hbRoot.ToString("0.00"));
+            Check(rig.ArmsInTPose && !rig.HandAOnBars && !rig.HandBOnBars, "handlebar stand holds a T-pose balance");
+            Check(!rig.FrontFootOnDeck && !rig.RearFootOnRest && rig.StanceActive, "handlebar stand lifts both feet off the deck and rest");
+            Vector3 feetMid = (rig.LeftFootWorld + rig.RightFootWorld) * 0.5f;
+            Vector3 barsMid = (rig.leftGrip.position + rig.rightGrip.position) * 0.5f;
+            Check(Vector3.Distance(feetMid, barsMid) < 0.09f, "both feet stand on the handlebar gap=" + Vector3.Distance(feetMid, barsMid).ToString("0.000"));
+            Check(sc.CurrentKmh > hbSpeedBefore + 2f, "scooter still accelerates under the handlebar stand " + hbSpeedBefore.ToString("0.0") + " -> " + sc.CurrentKmh.ToString("0.0") + " km/h");
+            Vector3 hbPos = sc.transform.position;
+            float hbYaw = sc.transform.eulerAngles.y;
+            Step(30, new KeyboardState(Key.W, Key.D));
+            float hbMoved = Vector3.Distance(new Vector3(hbPos.x, 0f, hbPos.z), new Vector3(sc.transform.position.x, 0f, sc.transform.position.z));
+            Check(hbMoved > 0.5f, "handlebar stand keeps the scooter moving moved=" + hbMoved.ToString("0.00") + "m");
+            Check(Mathf.Abs(Mathf.DeltaAngle(hbYaw, sc.transform.eulerAngles.y)) > 8f,
+                "handlebar stand still steers yaw=" + hbYaw.ToString("0") + " -> " + sc.transform.eulerAngles.y.ToString("0"));
+            Check(Mathf.Abs(rig.HandlebarLeanDeg) > 1f || Mathf.Abs(rig.HandlebarShiftLocal.x) > 0.03f,
+                "rider balances with acceleration / steering lean=" + rig.HandlebarLeanDeg.ToString("0.0") + " shift=" + rig.HandlebarShiftLocal.ToString("0.00"));
+            Step(1, new KeyboardState(Key.W, Key.Digit4));
+            Step(1, new KeyboardState(Key.W));
+            Check(!rig.HandlebarStand, "4 toggles HANDLEBAR STAND off");
+            Step(80, new KeyboardState(Key.W));
+            Check(pc.transform.localPosition.sqrMagnitude < 0.0005f, "rider climbs back down to the deck local=" + pc.transform.localPosition.ToString("0.000"));
+            Check(rig.HandAOnBars && rig.HandBOnBars && !rig.ArmsInTPose && rig.FrontFootOnDeck && rig.RearFootOnRest,
+                "handlebar stand off restores hands on bars and feet on deck / rest");
+
+            // loop-out: full throttle with Shift held until past loopOutAngle, then the
+            // bike keeps going over the balance point, goes down, slides, and recovers.
+            Step(2, new KeyboardState());
+            SetWheelie(0f);
+            int crashesBeforeLoop = sc.CrashCount;
+            bool sawLoop = false;
+            bool heatCutOnLoop = false;
+            float thetaPeak = 0f;
+            float heatPrev = eco.Heat;
+            float heatBeforeLoop = eco.Heat;
+            float heatAtLoop = eco.Heat;
+            float degAtCrash = 0f;
+            bool sawLoopCrash = false;
+            float heatAtCrash = 0f;
+            int cashAtCrash = 0;
+            for (int i = 0; i < 400; i++)
+            {
+                heatPrev = eco.Heat;
+                Step(1, new KeyboardState(Key.W, Key.LeftShift));
+                thetaPeak = Mathf.Max(thetaPeak, sc.WheelieAngle);
+                if (!sawLoop && sc.IsLoopingOut)
+                {
+                    sawLoop = true;
+                    heatBeforeLoop = heatPrev;
+                    heatAtLoop = eco.Heat;
+                    heatCutOnLoop = eco.Heat < heatPrev - 0.001f;
+                }
+                if (sc.IsCrashed)
+                {
+                    sawLoopCrash = true;
+                    degAtCrash = sc.WheelieAngle;
+                    heatAtCrash = eco.Heat;
+                    cashAtCrash = eco.Cash;
+                    break;
+                }
+            }
+            Check(sawLoop, "full throttle eventually loops out peak theta=" + thetaPeak.ToString("0.0"));
+            Check(sawLoop && heatCutOnLoop, "loop out cuts multiplier heat " + heatBeforeLoop.ToString("0.00") + " -> " + heatAtLoop.ToString("0.00"));
+            Check(sawLoopCrash && degAtCrash >= sc.loopCrashAngle - 0.5f,
+                "loop-over carries past the balance point to the crash angle theta=" + degAtCrash.ToString("0.0") + " crashAngle=" + sc.loopCrashAngle.ToString("0.0"));
+            Check(sc.CrashCount == crashesBeforeLoop + 1, "loop-over increments CrashCount " + crashesBeforeLoop + " -> " + sc.CrashCount);
+            Check(sc.IsCrashed && rig.Crashed, "crash state drives the rider down and locks controls");
+            float crashKmhStart = sc.CurrentKmh;
+            Step(20, new KeyboardState(Key.W));
+            Check(sc.IsCrashed && sc.CurrentKmh < crashKmhStart,
+                "throttle ignored during crash slide, speed bleeds " + crashKmhStart.ToString("0.0") + " -> " + sc.CurrentKmh.ToString("0.0"));
+            Check(!rig.StanceActive && !rig.HandAOnBars && !rig.HandBOnBars, "crashed rider drops stance and hangs arms");
+            float crashRollNow = Mathf.Abs(Mathf.DeltaAngle(0f, rig.modelRoot.localRotation.eulerAngles.z));
+            Check(crashRollNow > 25f, "crashed rider model slumps sideways roll=" + crashRollNow.ToString("0.0"));
+            Check(eco.Cash == cashAtCrash, "no cash paid while crashed cash=" + cashAtCrash + " -> " + eco.Cash);
+            int recoverFrames = 0;
+            while ((sc.IsCrashed || sc.IsRecovering) && recoverFrames++ < 600) Step(1, new KeyboardState());
+            Check(!sc.IsCrashed && !sc.IsRecovering, "crash recovers after slide + upright blend frames=" + recoverFrames);
+            Check(Mathf.Abs(sc.CrashRoll) < 0.01f && sc.WheelieAngle < 0.5f,
+                "bike upright after recovery roll=" + sc.CrashRoll.ToString("0.00") + " theta=" + sc.WheelieAngle.ToString("0.00"));
+            Check(!rig.Crashed, "rider released from crash pose after recovery");
+            Check(eco.Heat <= heatAtCrash + 0.0001f && (heatAtCrash < 0.05f || eco.Heat < heatAtCrash),
+                "multiplier cools while down heat=" + heatAtCrash.ToString("0.00") + " -> " + eco.Heat.ToString("0.00"));
+            Step(40, new KeyboardState());
+            Check(rig.FrontFootOnDeck && rig.RearFootOnRest && !rig.FrontLegHanging && rig.StanceActive,
+                "after crash recovery front foot returns to deck, rear stays on rest");
+            Check(Vector3.Distance(rig.FrontFootWorld, rig.DeckFootTarget) < 0.04f && Vector3.Distance(rig.RearFootWorld, rig.RestFootTarget) < 0.04f,
+                "planted feet after settle front=" + Vector3.Distance(rig.FrontFootWorld, rig.DeckFootTarget).ToString("0.000") + " rear=" + Vector3.Distance(rig.RearFootWorld, rig.RestFootTarget).ToString("0.000"));
+
+            // Planted swapped stance on the ground: right leg on the deck, left leg on the rest.
+            rig.ToggleFeetSwap();
+            Step(40, new KeyboardState());
+            Check(rig.FeetSwapped && rig.StanceActive && rig.FrontFootOnDeck && rig.RearFootOnRest && !rig.FrontLegHanging && !rig.DeckLegIsLeft,
+                "planted swapped stance: right leg on the deck, left leg on the rest");
+            float swDeckDist = Vector3.Distance(rig.RightFootWorld, rig.DeckFootTarget);
+            float swRestDist = Vector3.Distance(rig.LeftFootWorld, rig.RestFootTarget);
+            Check(swDeckDist < 0.04f && swRestDist < 0.04f,
+                "planted swapped feet right->deck=" + swDeckDist.ToString("0.000") + " left->rest=" + swRestDist.ToString("0.000"));
+            rig.ToggleFeetSwap();
+            Step(40, new KeyboardState());
+            Check(!rig.FeetSwapped && rig.FrontFootOnDeck && rig.RearFootOnRest && rig.DeckLegIsLeft,
+                "feet swap back restores left leg on deck, right leg on rest");
+
+            // ---- level pacing: XP required grows each level ----
+            float need1 = CashLevelSystem.XpNeeded(1), need2 = CashLevelSystem.XpNeeded(2), need5 = CashLevelSystem.XpNeeded(5), need10 = CashLevelSystem.XpNeeded(10);
+            Check(Mathf.Approximately(need1, 100f) && need2 > need1 && need5 > need2 && need10 > need5,
+                "XP curve grows: L1=" + need1 + " L2=" + need2 + " L5=" + need5 + " L10=" + need10);
+            int lvl0 = eco.Level;
+            int guard = 0;
+            while (eco.Level == lvl0 && guard++ < 2600) eco.TickRide(1f / 60f, 100f / 3.6f, 19.44f, 38f, true, 1.6f);
+            Check(eco.Level > lvl0, "wheelie+trick XP levels up " + lvl0 + " -> " + eco.Level + " pendingXp=" + eco.Xp.ToString("0.0") + " frames=" + guard);
+            RunOnce(hudUpdate, hud);
+            Check(hud.cashText.text.StartsWith("$") && hud.cashText.text != "$0", "HUD cash text=" + hud.cashText.text);
+            Check(hud.levelText.text == eco.Level.ToString(), "HUD level text=" + hud.levelText.text);
+            Check(hud.multiplierText.text.StartsWith("x"), "HUD multiplier text=" + hud.multiplierText.text);
+            Check(hud.xpText.text.Contains("/"), "HUD xp text=" + hud.xpText.text);
+            RunOnce(hudUpdate, hud);
+            Check(hud.popupText.text.Length > 0, "HUD popup shows last event text='" + hud.popupText.text + "'");
+
+            // ---- payout model: speed pays per second, wheelie multiplier on top ----
+            Check(Mathf.Abs(CashLevelSystem.CashPerSecondAt(10f) - 0.5f) < 0.001f &&
+                  Mathf.Abs(CashLevelSystem.CashPerSecondAt(55f) - 1.75f) < 0.001f &&
+                  Mathf.Abs(CashLevelSystem.CashPerSecondAt(100f) - 3f) < 0.001f &&
+                  Mathf.Abs(CashLevelSystem.CashPerSecondAt(140f) - 3f) < 0.001f &&
+                  CashLevelSystem.CashPerSecondAt(0f) == 0f && CashLevelSystem.CashPerSecondAt(9.99f) == 0f,
+                "payout curve $0 <10 km/h, $0.50 @10, $1.75 @55, $3.00 @100+, flat above: " +
+                CashLevelSystem.CashPerSecondAt(10f).ToString("0.00") + "/" + CashLevelSystem.CashPerSecondAt(55f).ToString("0.00") + "/" +
+                CashLevelSystem.CashPerSecondAt(100f).ToString("0.00") + "/" + CashLevelSystem.CashPerSecondAt(140f).ToString("0.00"));
+            eco.ResetProgress();
+            eco.SetMultiplierCap(CashLevelSystem.DEFAULT_MULTIPLIER_CAP);
+            Check(eco.Cash == 0 && Mathf.Approximately(eco.Multiplier, 1f), "payout test starts clean at 0 cash and 1x");
+            // 2 seconds at 10 km/h, no wheelie, 1x: $1.00 total.
+            eco.TickRide(1f, 10f / 3.6f, 19.44f, 0f, false, 0f);
+            eco.TickRide(1f, 10f / 3.6f, 19.44f, 0f, false, 0f);
+            Check(eco.Cash == 1 && Mathf.Abs(eco.Xp - 0.6f) < 0.01f, "no-wheelie 10 km/h pays $0.50/s: cash=" + eco.Cash + " xp=" + eco.Xp.ToString("0.00"));
+            // 1 second at 100 km/h: +$3.00.
+            eco.TickRide(1f, 100f / 3.6f, 19.44f, 0f, false, 0f);
+            Check(eco.Cash == 4, "no-wheelie 100 km/h pays $3.00/s: cash=" + eco.Cash);
+            // Wheelie at the no-hander cap (2.5x) multiplies the same speed base.
+            eco.SetMultiplierCap(CashLevelSystem.NO_HANDER_MULTIPLIER_CAP);
+            SetField(eco, "<Heat>k__BackingField", CashLevelSystem.NO_HANDER_MULTIPLIER_CAP - 1f);
+            Check(Mathf.Abs(eco.CurrentCashPerSecond(100f) - 7.5f) < 0.001f && Mathf.Abs(eco.CurrentCashPerSecond(10f) - 1.25f) < 0.001f,
+                "wheelie multiplier on top: 100 km/h x2.5=$7.50/s, 10 km/h=$1.25/s");
+            int cashBeforeMult = eco.Cash;
+            eco.TickRide(1f, 100f / 3.6f, 19.44f, 35f, true, 0f);
+            eco.TickRide(1f, 100f / 3.6f, 19.44f, 35f, true, 0f);
+            Check(eco.Cash - cashBeforeMult == 15 && Mathf.Abs(eco.Multiplier - 2.5f) < 0.01f,
+                "wheelie at 100 km/h x2.5 pays $7.50/s (+$15 over 2s) got +$" + (eco.Cash - cashBeforeMult) + " mult=x" + eco.Multiplier.ToString("0.00"));
+            // Below 10 km/h there is no payout even at 2.5x.
+            int cashBelow = eco.Cash;
+            eco.TickRide(1f, 9f / 3.6f, 19.44f, 35f, true, 0f);
+            Check(eco.Cash == cashBelow, "below 10 km/h pays nothing: cash=" + eco.Cash);
+            eco.ResetProgress();
+            eco.SetMultiplierCap(CashLevelSystem.DEFAULT_MULTIPLIER_CAP);
+            SetField(eco, "<Heat>k__BackingField", 0f);
+
+            // ---- audio: scooter + ambience mix follows settings ----
+            GameSettings.MasterVolume = 0.80f; GameSettings.AmbienceVolume = 0.60f; GameSettings.ScooterVolume = 0.70f; GameSettings.SfxVolume = 0.80f;
+            for (int i = 0; i < 4000; i++) RunOnce(audioUpdate, audio);
+            Check(audio.CurrentEngineVolume > 0.05f, "scooter motor audible while mounted vol=" + audio.CurrentEngineVolume.ToString("0.000"));
+            Check(audio.CurrentRoadVolume > 0.03f, "scooter road hiss audible vol=" + audio.CurrentRoadVolume.ToString("0.000"));
+            Check(audio.CurrentAmbienceVolume > 0.10f, "ambience bed audible vol=" + audio.CurrentAmbienceVolume.ToString("0.000"));
+            GameSettings.ScooterVolume = 0f;
+            for (int i = 0; i < 1200; i++) RunOnce(audioUpdate, audio);
+            Check(audio.CurrentEngineVolume < 0.01f && audio.CurrentAmbienceVolume > 0.10f, "scooter slider 0% mutes scooter only engine=" + audio.CurrentEngineVolume.ToString("0.000") + " amb=" + audio.CurrentAmbienceVolume.ToString("0.000"));
+            GameSettings.ScooterVolume = 0.70f;
+            GameSettings.MasterVolume = 0f;
+            for (int i = 0; i < 4000; i++) RunOnce(audioUpdate, audio);
+            Check(audio.CurrentEngineVolume < 0.01f && audio.CurrentAmbienceVolume < 0.02f, "master slider 0% mutes everything engine=" + audio.CurrentEngineVolume.ToString("0.000") + " amb=" + audio.CurrentAmbienceVolume.ToString("0.000"));
+            GameSettings.MasterVolume = 0.80f;
+            for (int i = 0; i < 4000; i++) RunOnce(audioUpdate, audio);
+            Check(audio.CurrentEngineVolume > 0.05f && audio.CurrentAmbienceVolume > 0.10f, "restoring volumes brings audio back");
+            System.Reflection.FieldInfo[] clipFields = { typeof(GameAudio).GetField("wheelieClip", BindingFlags.NonPublic | BindingFlags.Instance), typeof(GameAudio).GetField("trickClip", BindingFlags.NonPublic | BindingFlags.Instance), typeof(GameAudio).GetField("loopOutClip", BindingFlags.NonPublic | BindingFlags.Instance), typeof(GameAudio).GetField("crashClip", BindingFlags.NonPublic | BindingFlags.Instance), typeof(GameAudio).GetField("levelUpClip", BindingFlags.NonPublic | BindingFlags.Instance), typeof(GameAudio).GetField("clickClip", BindingFlags.NonPublic | BindingFlags.Instance) };
+            bool allClips = true; foreach (var f in clipFields) if (f == null || f.GetValue(audio) == null) allClips = false;
+            Check(allClips, "sfx one-shot clips built (wheelie/trick/loopout/crash/levelup/click)");
+            MethodInfo onCue = typeof(GameAudio).GetMethod("OnCue", BindingFlags.NonPublic | BindingFlags.Instance);
+            bool cueOk = true;
+            foreach (SfxCue cue in new[] { SfxCue.WHEELIE_START, SfxCue.TRICK, SfxCue.LOOP_OUT, SfxCue.CRASH, SfxCue.LEVEL_UP })
+            { try { onCue.Invoke(audio, new object[] { cue }); } catch { cueOk = false; } }
+            Check(cueOk, "sfx cues fire without error");
+
+            // ---- dismount ----
+            // Smoke driving wanders far across the map; reset the scooter to spawn ground first.
+            Vector3 spawnGround = new Vector3(2.070f, 0.031f, -3.135f);
+            SetField(sc, "groundPos", spawnGround);
+            SetField(sc, "yaw", 180f);
+            SetField(sc, "steerInput", 0f);
+            SetField(sc, "steerVisual", 0f);
+            SetField(sc, "wheelieDeg", 0f);
+            SetField(sc, "wheelieRate", 0f);
+            SetField(sc, "leanRoll", 0f);
+            SetField(sc, "verticalVelocity", 0f);
+            SetField(sc, "grounded", true);
+            SetField(sc, "loopout", false);
+            SetField(sc, "lockout", false);
+            SetField(sc, "wheelieAnnounced", false);
+            SetField(sc, "wheelieLatched", false);
+            SetField(sc, "crashed", false);
+            SetField(sc, "recovering", false);
+            SetField(sc, "crashTimer", 0f);
+            SetField(sc, "recoverTimer", 0f);
+            SetField(sc, "crashRoll", 0f);
+            SetField(sc, "crashSide", 1);
+            SetField(sc, "trick1Held", false);
+            SetField(sc, "trick2Held", false);
+            SetField(sc, "feetSwapHeld", false);
+            SetField(sc, "trick4Held", false);
+            SetField(sc, "<SpeedMps>k__BackingField", 0f);
+            if (rig != null) { rig.Crashed = false; rig.ResetStunts(); }
+            sc.transform.position = spawnGround + Vector3.up * sc.rideHeight;
+            sc.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            Physics.SyncTransforms();
+            Step(10, new KeyboardState());
+            Invoke(toggleMount, pc);
+            Step(2, new KeyboardState());
+            Check(!pc.IsMounted && pc.transform.parent == null, "E dismounts and unparents player");
+            Check(pc.GetComponent<CharacterController>().enabled, "CharacterController re-enabled");
+            Step(40, new KeyboardState());
+            Check(pc.transform.position.y > 0.01f && pc.transform.position.y < 0.7f, "dismounted player stands on ground pos=" + pc.transform.position.ToString("0.000"));
+            Check(!rig.HandAOnBars && !rig.HandBOnBars, "dismounted arms hang down");
+            Check(!rig.FrontFootOnDeck && !rig.RearFootOnRest && !rig.FrontLegHanging, "dismounted legs return to rest");
+
+            // ---- on foot movement after dismount ----
+            Step(5, new KeyboardState());
+            Vector3 p0 = pc.transform.position;
+            Step(45, new KeyboardState(Key.W));
+            float moved = Vector3.Distance(new Vector3(p0.x, 0, p0.z), new Vector3(pc.transform.position.x, 0, pc.transform.position.z));
+            Check(moved > 0.8f, "W walks on foot moved=" + moved.ToString("0.00") + "m");
+            Step(2, new KeyboardState());
+            // ---- player height setting ----
+            GameSettings.PlayerHeight = 1.45f;
+            Step(2, new KeyboardState());
+            float eye0 = pc.cameraTransform.localPosition.y;
+            GameSettings.PlayerHeight = 2.20f;
+            Step(1, new KeyboardState());
+            float tallScale = 2.20f / 1.45f;
+            Check(Mathf.Abs(rig.modelRoot.localScale.y - tallScale) < 0.02f, "height 2.20 model scale=" + rig.modelRoot.localScale.y.ToString("0.000"));
+            Check(Mathf.Abs(pc.cameraTransform.localPosition.y - 1.37f * tallScale) < 0.02f, "height 2.20 camera eye y=" + pc.cameraTransform.localPosition.y.ToString("0.000"));
+            Check(Mathf.Abs(pc.GetComponent<CharacterController>().height - 2.20f) < 0.02f, "height 2.20 hitbox=" + pc.GetComponent<CharacterController>().height.ToString("0.000"));
+            GameSettings.PlayerHeight = 1.00f;
+            Step(1, new KeyboardState());
+            float shortScale = 1.00f / 1.45f;
+            Check(Mathf.Abs(rig.modelRoot.localScale.y - shortScale) < 0.02f, "height 1.00 model scale=" + rig.modelRoot.localScale.y.ToString("0.000"));
+            Check(Mathf.Abs(pc.cameraTransform.localPosition.y - 1.37f * shortScale) < 0.02f, "height 1.00 camera eye y=" + pc.cameraTransform.localPosition.y.ToString("0.000"));
+            Check(Mathf.Abs(pc.GetComponent<CharacterController>().height - 1.00f) < 0.02f, "height 1.00 hitbox=" + pc.GetComponent<CharacterController>().height.ToString("0.000"));
+            GameSettings.PlayerHeight = 1.45f;
+            Step(1, new KeyboardState());
+            Check(Mathf.Abs(pc.cameraTransform.localPosition.y - eye0) < 0.02f && Mathf.Abs(rig.modelRoot.localScale.y - 1f) < 0.02f, "height 1.45 restores default model + eye");
+
+            // ---- lighting themes ----
+            Check(lc.dayGroup != null && lc.winterGroup != null && lc.nightGroup != null, "lighting groups wired");
+            Camera themeCam = Object.FindFirstObjectByType<Camera>();
+            GameSettings.Theme = TimeTheme.WINTER;
+            Check(lc.winterGroup.activeSelf && !lc.dayGroup.activeSelf && !lc.nightGroup.activeSelf, "WINTER toggles WinterLight group");
+            Light winterSun = lc.winterGroup.GetComponentInChildren<Light>(true);
+            Check(RenderSettings.sun == winterSun, "WINTER uses its own directional sun=" + (RenderSettings.sun != null ? RenderSettings.sun.name : "null"));
+            Check(RenderSettings.skybox == null, "global default skybox disabled - group dome is the sky");
+            Check(themeCam != null && themeCam.clearFlags == CameraClearFlags.SolidColor, "camera clears to theme colour");
+            GameSettings.Theme = TimeTheme.NIGHT;
+            Check(lc.nightGroup.activeSelf && !lc.dayGroup.activeSelf && !lc.winterGroup.activeSelf, "NIGHT toggles NightLight group");
+            Light nightSun = lc.nightGroup.GetComponentInChildren<Light>(true);
+            Check(RenderSettings.sun == nightSun, "NIGHT uses its own directional sun=" + (RenderSettings.sun != null ? RenderSettings.sun.name : "null"));
+            Check(RenderSettings.fog && RenderSettings.fogColor.b > RenderSettings.fogColor.r, "NIGHT fog tinted dark blue");
+            GameSettings.Theme = TimeTheme.DAY;
+            Check(lc.dayGroup.activeSelf && !lc.nightGroup.activeSelf && !lc.winterGroup.activeSelf, "DAY toggles SkyLight group");
+            Light daySun = lc.dayGroup.GetComponentInChildren<Light>(true);
+            Check(RenderSettings.sun == daySun, "DAY uses its own directional sun=" + (RenderSettings.sun != null ? RenderSettings.sun.name : "null"));
+
+            // ---- pause menu + slider labels ----
+            Transform pausePanelT = pause.menuRoot.transform.Find("PANEL");
+            RectTransform pausePanelRt = pausePanelT as RectTransform;
+            Check(pausePanelRt != null && pausePanelRt.sizeDelta.x >= 1280f && pausePanelRt.sizeDelta.y >= 840f,
+                "pause menu panel enlarged size=" + (pausePanelRt != null ? pausePanelRt.sizeDelta.x.ToString("0") + "x" + pausePanelRt.sizeDelta.y.ToString("0") : "missing"));
+            Button tabSettings = pausePanelT != null ? pausePanelT.Find("TAB_SETTINGS") != null ? pausePanelT.Find("TAB_SETTINGS").GetComponent<Button>() : null : null;
+            Button tabControls = pausePanelT != null ? pausePanelT.Find("TAB_CONTROLS") != null ? pausePanelT.Find("TAB_CONTROLS").GetComponent<Button>() : null : null;
+            Button tabQuit = pausePanelT != null ? pausePanelT.Find("TAB_QUIT") != null ? pausePanelT.Find("TAB_QUIT").GetComponent<Button>() : null : null;
+            Check(tabSettings != null && tabControls != null && tabQuit != null &&
+                  ((RectTransform)tabSettings.transform).sizeDelta.x >= 300f && ((RectTransform)tabSettings.transform).sizeDelta.y >= 60f,
+                "pause tabs enlarged and spaced apart");
+            Text controlsBody = pausePanelT != null && pausePanelT.Find("CONTROLS_PANEL/CONTROLS_TEXT") != null
+                ? pausePanelT.Find("CONTROLS_PANEL/CONTROLS_TEXT").GetComponent<Text>() : null;
+            Check(controlsBody != null && controlsBody.fontSize >= 26 && controlsBody.text.Contains("2.2x") && controlsBody.text.Contains("2.5x") &&
+                  controlsBody.text.Contains("ALT") && controlsBody.text.Contains("HANDLEBAR STAND") && controlsBody.text.Contains("HOLD W ALONE"),
+                "controls text enlarged + documents trick caps, ALT free mouse and handlebar stand font=" + (controlsBody != null ? controlsBody.fontSize.ToString() : "missing"));
+            Transform settingsBodyT = pausePanelT != null ? pausePanelT.Find("SETTINGS_PANEL") : null;
+            if (settingsBodyT != null)
+            {
+                RectTransform pLabel = settingsBodyT.Find("POLICE_LABEL") as RectTransform;
+                RectTransform pValue = settingsBodyT.Find("POLICE_VALUE") as RectTransform;
+                RectTransform pOff = settingsBodyT.Find("BTN_POLICE_OFF") as RectTransform;
+                RectTransform pEasy = settingsBodyT.Find("BTN_POLICE_EASY") as RectTransform;
+                RectTransform pMed = settingsBodyT.Find("BTN_POLICE_MEDIUM") as RectTransform;
+                RectTransform pHard = settingsBodyT.Find("BTN_POLICE_HARD") as RectTransform;
+                RectTransform pHint = settingsBodyT.Find("POLICE_HINT") as RectTransform;
+                Text driveHintT = settingsBodyT.Find("DRIVE_HINT") != null ? settingsBodyT.Find("DRIVE_HINT").GetComponent<Text>() : null;
+                Check(pLabel != null && pValue != null && pOff != null && pEasy != null && pMed != null && pHard != null && pHint != null &&
+                      Mathf.Abs(pLabel.anchoredPosition.y + 206f) < 0.5f && Mathf.Abs(pValue.anchoredPosition.y + 206f) < 0.5f &&
+                      Mathf.Abs(pOff.anchoredPosition.y + 244f) < 0.5f && Mathf.Abs(pEasy.anchoredPosition.y + 244f) < 0.5f &&
+                      Mathf.Abs(pMed.anchoredPosition.y + 304f) < 0.5f && Mathf.Abs(pHard.anchoredPosition.y + 304f) < 0.5f &&
+                      Mathf.Abs(pHint.anchoredPosition.y + 368f) < 0.5f,
+                    "police settings section moved down 12px label=" + (pLabel != null ? pLabel.anchoredPosition.y.ToString("0") : "missing") +
+                    " buttons=" + (pOff != null ? pOff.anchoredPosition.y.ToString("0") : "missing") + "/" + (pMed != null ? pMed.anchoredPosition.y.ToString("0") : "missing") +
+                    " hint=" + (pHint != null ? pHint.anchoredPosition.y.ToString("0") : "missing"));
+                Check(pHint != null && pHint.anchoredPosition.y >= -420f, "police hint stays inside the settings panel");
+                Check(driveHintT != null && driveHintT.text.Contains("40") && driveHintT.text.Contains("STOCK"), "drive hint documents 40 default / 70 stock='" + (driveHintT != null ? driveHintT.text : "missing") + "'");
+            }
+            Transform hudHintT = pause.menuRoot != null && pause.menuRoot.transform.parent != null
+                ? pause.menuRoot.transform.parent.Find("CONTROLS_HINT") : null;
+            Text hudHint = hudHintT != null ? hudHintT.GetComponent<Text>() : null;
+            Check(hudHint != null && hudHint.text.Contains("ALT") && hudHint.text.Contains("1-4") && hudHint.text.Contains("TRICKS"),
+                "HUD controls hint lists ALT mouse and 1-4 tricks='" + (hudHint != null ? hudHint.text : "missing") + "'");
+            Check(pause.heightSlider != null && pause.heightValueText != null, "pause height slider wired");
+            Check(pause.masterSlider != null && pause.ambienceSlider != null && pause.scooterSlider != null && pause.sfxSlider != null, "pause volume sliders wired");
+            pause.heightSlider.value = 1.80f;
+            Check(Mathf.Abs(GameSettings.PlayerHeight - 1.80f) < 0.01f && pause.heightValueText.text.Contains("1.80"), "height slider updates setting + label=" + pause.heightValueText.text);
+            pause.masterSlider.value = 55f;
+            Check(Mathf.Abs(GameSettings.MasterVolume - 0.55f) < 0.01f && pause.masterValueText.text == "55%", "master slider updates setting + label=" + pause.masterValueText.text);
+            pause.ambienceSlider.value = 25f;
+            Check(Mathf.Abs(GameSettings.AmbienceVolume - 0.25f) < 0.01f && pause.ambienceValueText.text == "25%", "ambience slider updates setting + label=" + pause.ambienceValueText.text);
+            pause.scooterSlider.value = 90f;
+            Check(Mathf.Abs(GameSettings.ScooterVolume - 0.90f) < 0.01f && pause.scooterValueText.text == "90%", "scooter slider updates setting + label=" + pause.scooterValueText.text);
+            pause.sfxSlider.value = 40f;
+            Check(Mathf.Abs(GameSettings.SfxVolume - 0.40f) < 0.01f && pause.sfxValueText.text == "40%", "sfx slider updates setting + label=" + pause.sfxValueText.text);
+            GameSettings.PlayerHeight = 1.45f; GameSettings.MasterVolume = 0.80f; GameSettings.AmbienceVolume = 0.60f; GameSettings.ScooterVolume = 0.70f; GameSettings.SfxVolume = 0.80f;
+            pause.RefreshAll();
+            Check(pause.heightValueText.text == "1.45 M" && pause.masterValueText.text == "80%", "RefreshAll syncs labels=" + pause.heightValueText.text + " " + pause.masterValueText.text);
+
+            // ---- pause sidebar: CREDITS + hidable UPDATE LOG beside the main panel ----
+            Transform sidebarT = pause.menuRoot != null ? pause.menuRoot.transform.Find("PAUSE_SIDEBAR") : null;
+            RectTransform sidebarRt = sidebarT as RectTransform;
+            RectTransform pausePanelCheck = pause.menuRoot != null ? pause.menuRoot.transform.Find("PANEL") as RectTransform : null;
+            Text creditsT = sidebarT != null && sidebarT.Find("CREDITS_TEXT") != null ? sidebarT.Find("CREDITS_TEXT").GetComponent<Text>() : null;
+            Text updatesT = sidebarT != null && sidebarT.Find("UPDATE_LOG_BODY/UPDATES_TEXT") != null ? sidebarT.Find("UPDATE_LOG_BODY/UPDATES_TEXT").GetComponent<Text>() : null;
+            Text comingT = sidebarT != null && sidebarT.Find("UPDATE_LOG_BODY/COMING_SOON_TEXT") != null ? sidebarT.Find("UPDATE_LOG_BODY/COMING_SOON_TEXT").GetComponent<Text>() : null;
+            Button updateToggleBtn = sidebarT != null && sidebarT.Find("BTN_UPDATE_TOGGLE") != null ? sidebarT.Find("BTN_UPDATE_TOGGLE").GetComponent<Button>() : null;
+            Check(sidebarT != null && pause.sidebarRoot == sidebarT.gameObject && pause.creditsText == creditsT &&
+                  pause.updateLogBody != null && pause.updateLogToggleButton == updateToggleBtn &&
+                  pause.updateLogToggleLabel != null && pause.updateLogText == updatesT && pause.comingSoonText == comingT,
+                "pause sidebar has CREDITS + UPDATE LOG widgets wired to PauseMenu");
+            Check(creditsT != null && creditsT.text == "CASS - DEVELOPER AND OWNER",
+                "credits text exact='" + (creditsT != null ? creditsT.text : "missing") + "'");
+            Check(updatesT != null && comingT != null &&
+                  updatesT.text.Contains("SURRON'S") && updatesT.text.Contains("PITBIKES") && updatesT.text.Contains("MORE E-SCOOTERS") &&
+                  comingT.text.Contains("SURRON'S") && comingT.text.Contains("PITBIKES") && comingT.text.Contains("MORE E-SCOOTERS"),
+                "update log lists updates + Coming Soon with SURRON'S / PITBIKES / MORE E-SCOOTERS");
+            Check(sidebarRt != null && pausePanelCheck != null &&
+                  Mathf.Approximately(sidebarRt.sizeDelta.x, 252f) && Mathf.Approximately(sidebarRt.sizeDelta.y, 880f) &&
+                  Mathf.Approximately(pausePanelCheck.sizeDelta.x, 1360f) && Mathf.Approximately(pausePanelCheck.sizeDelta.y, 880f) &&
+                  1920f + sidebarRt.anchoredPosition.x - sidebarRt.sizeDelta.x >= 1920f * 0.5f + pausePanelCheck.sizeDelta.x * 0.5f,
+                "pause sidebar sits beside the main panel (no overlap) sidebarLeft=" +
+                (sidebarRt != null ? (1920f + sidebarRt.anchoredPosition.x - sidebarRt.sizeDelta.x).ToString("0") : "?") +
+                " panelRight=" + (1920f * 0.5f + (pausePanelCheck != null ? pausePanelCheck.sizeDelta.x * 0.5f : 0f)).ToString("0"));
+            Check(GameSettings.UpdateLogVisible && pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE" &&
+                  pause.creditsText.gameObject.activeSelf,
+                "update log visible by default with HIDE toggle and credits shown");
+            updateToggleBtn.onClick.Invoke();
+            Check(!GameSettings.UpdateLogVisible && !pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "SHOW" &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 0 && pause.creditsText.gameObject.activeSelf,
+                "update log HIDE toggle hides only the log body + persists hidden state + keeps credits");
+            updateToggleBtn.onClick.Invoke();
+            Check(GameSettings.UpdateLogVisible && pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE" &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 1,
+                "update log SHOW toggle restores the log body + label + pref");
+            updateToggleBtn.onClick.Invoke();
+            GameSettings.ReloadFromStorage();
+            Check(!GameSettings.UpdateLogVisible && !pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "SHOW" &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 0,
+                "hidden update log state survives reload from PlayerPrefs");
+            GameSettings.UpdateLogVisible = true;
+            Check(pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE", "update log restored visible for the run");
+
+            // ---- HIDE GUI button + CUSTOMISE GUI panel (visibility / size / position, persisted) ----
+            Transform guiHudRoot = pause.menuRoot.transform.parent;
+            Transform socialBarT = guiHudRoot != null ? guiHudRoot.Find("SOCIAL_BAR") : null;
+            Transform chatBtnT = socialBarT != null ? socialBarT.Find("BTN_CHAT") : null;
+            Transform statsT = guiHudRoot != null ? guiHudRoot.Find("STATS_PANEL") : null;
+            Transform speedoT = guiHudRoot != null ? guiHudRoot.Find("SPEEDOMETER") : null;
+            Transform miniT = guiHudRoot != null ? guiHudRoot.Find("MINIMAP") : null;
+            Button hudHideBtn = socialBarT != null && socialBarT.Find("BTN_HIDE_GUI") != null ? socialBarT.Find("BTN_HIDE_GUI").GetComponent<Button>() : null;
+            Text hudHideLabel = hudHideBtn != null ? hudHideBtn.GetComponentInChildren<Text>(true) : null;
+            Button guiCustomBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_CUSTOMISE") != null ? settingsBodyT.Find("BTN_GUI_CUSTOMISE").GetComponent<Button>() : null;
+            Button guiHideBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_HIDE") != null ? settingsBodyT.Find("BTN_GUI_HIDE").GetComponent<Button>() : null;
+            Check(hudCustom != null && hudCustom.panel != null && !hudCustom.panel.activeSelf &&
+                  hudCustom.items.Count == 9 && hudCustom.rows.Count == 9,
+                "HudCustomiser on HUD_CANVAS with hidden 9-row CUSTOMISE GUI panel");
+            Check(hudHideBtn != null && hudHideBtn == hudCustom.hudHideButton && hudHideLabel != null && hudHideLabel.text == "HIDE GUI" &&
+                  socialBarT != null && ((RectTransform)socialBarT).sizeDelta.x >= 906f,
+                "HUD top-right has HIDE GUI button beside ROOM/CHAT/VOICE/CUSTOMISE barW=" +
+                (socialBarT != null ? ((RectTransform)socialBarT).sizeDelta.x.ToString("0") : "?"));
+            Check(guiCustomBtn != null && guiHideBtn != null && pause.guiCustomiseButton == guiCustomBtn &&
+                  pause.guiHideButton == guiHideBtn && pause.guiHideButtonLabel != null && pause.guiHideButtonLabel.text == "HIDE GUI",
+                "pause SETTINGS has CUSTOMISE GUI + HIDE GUI buttons wired to PauseMenu");
+            if (hudCustom != null && hudCustom.panel != null && hudCustom.items.Count == 9 && hudCustom.rows.Count == 9 &&
+                guiCustomBtn != null && guiHideBtn != null && hudHideBtn != null && chatBtnT != null && statsT != null && speedoT != null && miniT != null)
+            {
+                HudCustomiser.HudRow chatRow = null, statsRow = null, speedRow = null;
+                foreach (HudCustomiser.HudRow r in hudCustom.rows)
+                {
+                    if (r.id == HudCustomiser.IdChat) chatRow = r;
+                    else if (r.id == HudCustomiser.IdStats) statsRow = r;
+                    else if (r.id == HudCustomiser.IdSpeedo) speedRow = r;
+                }
+                RectTransform chatRt = (RectTransform)chatBtnT;
+                RectTransform statsRt = (RectTransform)statsT;
+                RectTransform speedoRt = (RectTransform)speedoT;
+                Vector2 statsBase = statsRt.anchoredPosition;
+                Check(chatRow != null && statsRow != null && speedRow != null &&
+                      chatRow.visibleLabel.text == "HIDE" && speedRow.sizeValueText.text == "100%" &&
+                      statsRow.xValueText.text == "+0" && statsRow.yValueText.text == "+0",
+                    "GUI customise rows start visible at 100% with +0/+0 offsets");
+
+                pause.SetPaused(true);
+                guiCustomBtn.onClick.Invoke();
+                Check(hudCustom.PanelOpen && hudCustom.panel.activeSelf && HudCustomiser.AnyModalOpen && CassNetworkUI.AnyModalOpen,
+                    "CUSTOMISE GUI button opens its panel over the pause menu");
+
+                chatRow.visibleButton.onClick.Invoke();
+                Check(!chatBtnT.gameObject.activeSelf && chatRow.visibleLabel.text == "SHOW" &&
+                      PlayerPrefs.GetInt(HudCustomiser.VisibleKey(HudCustomiser.IdChat), -1) == 0,
+                    "GUI customise HIDE hides that button and persists its pref");
+                chatRow.visibleButton.onClick.Invoke();
+                Check(chatBtnT.gameObject.activeSelf && chatRow.visibleLabel.text == "HIDE" &&
+                      PlayerPrefs.GetInt(HudCustomiser.VisibleKey(HudCustomiser.IdChat), -1) == 1,
+                    "GUI customise SHOW restores the button and pref");
+
+                speedRow.sizeMinusButton.onClick.Invoke();
+                Check(Mathf.Abs(speedoRt.localScale.x - 0.9f) < 0.01f && speedRow.sizeValueText.text == "90%" &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(HudCustomiser.ScaleKey(HudCustomiser.IdSpeedo), -1f) - 0.9f) < 0.01f,
+                    "GUI customise size - shrinks SPEEDOMETER to 90% and persists");
+                for (int i = 0; i < 12; i++) speedRow.sizeMinusButton.onClick.Invoke();
+                Check(Mathf.Abs(speedoRt.localScale.x - HudCustomiser.MIN_SCALE) < 0.01f && speedRow.sizeValueText.text == "50%",
+                    "GUI customise size clamps at 50%");
+                for (int i = 0; i < 20; i++) speedRow.sizePlusButton.onClick.Invoke();
+                Check(Mathf.Abs(speedoRt.localScale.x - HudCustomiser.MAX_SCALE) < 0.01f && speedRow.sizeValueText.text == "150%",
+                    "GUI customise size clamps at 150%");
+
+                statsRow.xPlusButton.onClick.Invoke();
+                statsRow.xPlusButton.onClick.Invoke();
+                statsRow.yMinusButton.onClick.Invoke();
+                Check(Mathf.Abs(statsRt.anchoredPosition.x - (statsBase.x + 40f)) < 0.01f &&
+                      Mathf.Abs(statsRt.anchoredPosition.y - (statsBase.y - 20f)) < 0.01f &&
+                      statsRow.xValueText.text == "+40" && statsRow.yValueText.text == "-20" &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(HudCustomiser.XKey(HudCustomiser.IdStats), -1f) - 40f) < 0.01f &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(HudCustomiser.YKey(HudCustomiser.IdStats), 99f) + 20f) < 0.01f,
+                    "GUI customise MOVE nudge sets STATS_PANEL +40/-20 and persists");
+
+                hudHideBtn.onClick.Invoke();
+                Check(HudCustomiser.HudHidden && PlayerPrefs.GetInt(HudCustomiser.PrefHudHidden, -1) == 1 &&
+                      !statsT.gameObject.activeSelf && !speedoT.gameObject.activeSelf && !chatBtnT.gameObject.activeSelf &&
+                      !miniT.gameObject.activeSelf && pause.guiHideButtonLabel.text == "SHOW GUI" &&
+                      hudCustom.panelHideAllLabel.text == "SHOW ALL GUI",
+                    "HIDE GUI button hides every HUD widget and flips pause + panel labels to SHOW GUI");
+
+                InputSystem.QueueStateEvent(kb, new KeyboardState(Key.F1));
+                InputSystem.Update();
+                Invoke(hudCustomUpdate, hudCustom);
+                InputSystem.QueueStateEvent(kb, new KeyboardState());
+                InputSystem.Update();
+                Invoke(hudCustomUpdate, hudCustom);
+                Check(!HudCustomiser.HudHidden && statsT.gameObject.activeSelf && speedoT.gameObject.activeSelf &&
+                      chatBtnT.gameObject.activeSelf && PlayerPrefs.GetInt(HudCustomiser.PrefHudHidden, -1) == 0 &&
+                      pause.guiHideButtonLabel.text == "HIDE GUI",
+                    "F1 toggles the HUD back on and restores labels");
+
+                PlayerPrefs.SetInt(HudCustomiser.VisibleKey(HudCustomiser.IdChat), 0);
+                PlayerPrefs.SetFloat(HudCustomiser.ScaleKey(HudCustomiser.IdSpeedo), 0.7f);
+                PlayerPrefs.SetFloat(HudCustomiser.XKey(HudCustomiser.IdStats), 60f);
+                PlayerPrefs.SetFloat(HudCustomiser.YKey(HudCustomiser.IdStats), -40f);
+                PlayerPrefs.SetInt(HudCustomiser.PrefHudHidden, 1);
+                PlayerPrefs.Save();
+                HudCustomiser.ReloadFromStorage();
+                Check(HudCustomiser.HudHidden && !chatBtnT.gameObject.activeSelf && !speedoT.gameObject.activeSelf &&
+                      !statsT.gameObject.activeSelf && chatRow.visibleLabel.text == "SHOW" &&
+                      speedRow.sizeValueText.text == "70%" && statsRow.xValueText.text == "+60" && statsRow.yValueText.text == "-40",
+                    "HudCustomiser.ReloadFromStorage restores hidden state + visibility/size/position from PlayerPrefs");
+
+                guiHideBtn.onClick.Invoke();
+                Check(!HudCustomiser.HudHidden && !chatBtnT.gameObject.activeSelf && speedoT.gameObject.activeSelf && statsT.gameObject.activeSelf &&
+                      Mathf.Abs(speedoRt.localScale.x - 0.7f) < 0.01f &&
+                      Mathf.Abs(statsRt.anchoredPosition.x - (statsBase.x + 60f)) < 0.01f &&
+                      Mathf.Abs(statsRt.anchoredPosition.y - (statsBase.y - 40f)) < 0.01f &&
+                      chatRow.visibleLabel.text == "SHOW" && pause.guiHideButtonLabel.text == "HIDE GUI",
+                    "pause SHOW GUI restores visible widgets at saved size/position while hidden item stays hidden");
+
+                hudCustom.panelResetAllButton.onClick.Invoke();
+                Check(!HudCustomiser.HudHidden && chatBtnT.gameObject.activeSelf && statsT.gameObject.activeSelf && speedoT.gameObject.activeSelf &&
+                      Mathf.Abs(speedoRt.localScale.x - 1f) < 0.01f &&
+                      Mathf.Abs(statsRt.anchoredPosition.x - statsBase.x) < 0.01f &&
+                      Mathf.Abs(statsRt.anchoredPosition.y - statsBase.y) < 0.01f &&
+                      chatRow.visibleLabel.text == "HIDE" && speedRow.sizeValueText.text == "100%" &&
+                      statsRow.xValueText.text == "+0" && statsRow.yValueText.text == "+0" &&
+                      PlayerPrefs.GetInt(HudCustomiser.PrefHudHidden, -1) == 0 &&
+                      PlayerPrefs.GetInt(HudCustomiser.VisibleKey(HudCustomiser.IdChat), -1) == 1 &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(HudCustomiser.ScaleKey(HudCustomiser.IdSpeedo), -1f) - 1f) < 0.01f,
+                    "RESET ALL restores every HUD widget to default visible 100% at original position");
+
+                hudCustom.panelResetAllButton.onClick.Invoke(); // reset twice is harmless and persisted
+                hudCustom.panelCloseButton.onClick.Invoke();
+                Check(!hudCustom.PanelOpen && !HudCustomiser.AnyModalOpen && !CassNetworkUI.AnyModalOpen,
+                    "GUI customise close button closes the panel");
+                pause.SetPaused(false);
+                Check(Time.timeScale == 1f && !pause.menuRoot.activeSelf, "resume after GUI customise tests closes pause menu");
+            }
+
+            // ---- settings save / restore: non-default values survive a storage reload ----
+            GameSettings.Theme = TimeTheme.NIGHT;
+            GameSettings.MaxSpeedKmh = 120f;
+            GameSettings.AccelerationSetting = 55f;
+            GameSettings.BrakingSetting = 30f;
+            GameSettings.PoliceMode = PoliceMode.HARD;
+            GameSettings.PlayerHeight = 1.70f;
+            GameSettings.MasterVolume = 0.65f;
+            GameSettings.AmbienceVolume = 0.45f;
+            GameSettings.ScooterVolume = 0.55f;
+            GameSettings.SfxVolume = 0.75f;
+            GameSettings.UpdateLogVisible = false;
+            PlayerPrefs.Save();
+            Check(PlayerPrefs.GetInt(GameSettings.KEY_THEME, -1) == (int)TimeTheme.NIGHT &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SPEED, -1f), 120f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_ACCEL, -1f), 55f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_BRAKE, -1f), 30f) &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_POLICE, -1) == (int)PoliceMode.HARD &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_HEIGHT, -1f), 1.70f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_MASTER, -1f), 0.65f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_AMBIENCE, -1f), 0.45f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SCOOTER, -1f), 0.55f) &&
+                  Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SFX, -1f), 0.75f) &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 0,
+                "every player setting persists to PlayerPrefs");
+            System.Action<string, object> clobberStatic = (fieldName, val) =>
+                typeof(GameSettings).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, val);
+            clobberStatic("s_Theme", TimeTheme.DAY);
+            clobberStatic("s_MaxSpeed", 70f);
+            clobberStatic("s_Acceleration", 40f);
+            clobberStatic("s_Braking", 40f);
+            clobberStatic("s_PoliceMode", PoliceMode.OFF);
+            clobberStatic("s_PlayerHeight", 1.45f);
+            clobberStatic("s_MasterVolume", 0.80f);
+            clobberStatic("s_AmbienceVolume", 0.60f);
+            clobberStatic("s_ScooterVolume", 0.70f);
+            clobberStatic("s_SfxVolume", 0.80f);
+            clobberStatic("s_UpdateLogVisible", true);
+            GameSettings.ReloadFromStorage();
+            pause.RefreshAll();
+            Check(GameSettings.Theme == TimeTheme.NIGHT && Mathf.Approximately(GameSettings.MaxSpeedKmh, 120f) &&
+                  Mathf.Approximately(GameSettings.AccelerationSetting, 55f) && Mathf.Approximately(GameSettings.BrakingSetting, 30f) &&
+                  GameSettings.PoliceMode == PoliceMode.HARD && Mathf.Approximately(GameSettings.PlayerHeight, 1.70f) &&
+                  Mathf.Approximately(GameSettings.MasterVolume, 0.65f) && Mathf.Approximately(GameSettings.AmbienceVolume, 0.45f) &&
+                  Mathf.Approximately(GameSettings.ScooterVolume, 0.55f) && Mathf.Approximately(GameSettings.SfxVolume, 0.75f) &&
+                  !GameSettings.UpdateLogVisible,
+                "ReloadFromStorage restores every saved player setting");
+            Check(pause.policeModeText.text == "HARD" && pause.heightValueText.text == "1.70 M" &&
+                  pause.masterValueText.text == "65%" && pause.ambienceValueText.text == "45%" &&
+                  pause.scooterValueText.text == "55%" && pause.sfxValueText.text == "75%" &&
+                  !pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "SHOW" &&
+                  Mathf.Approximately(pause.speedSlider.value, 120f) && Mathf.Approximately(pause.accelSlider.value, 55f) &&
+                  Mathf.Approximately(pause.brakeSlider.value, 30f) && Mathf.Approximately(pause.heightSlider.value, 1.70f) &&
+                  Mathf.Approximately(pause.masterSlider.value, 65f),
+                "pause UI labels + sliders reflect settings restored from storage");
+            // Restore the deterministic baseline for the rest of the run.
+            GameSettings.Theme = TimeTheme.DAY;
+            GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;
+            GameSettings.AccelerationSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.PoliceMode = PoliceMode.OFF;
+            GameSettings.PlayerHeight = GameSettings.DEFAULT_HEIGHT_M;
+            GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
+            GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
+            GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
+            GameSettings.SfxVolume = GameSettings.DEFAULT_SFX_VOLUME;
+            GameSettings.UpdateLogVisible = true;
+            pause.RefreshAll();
+            Check(pause.policeModeText.text == "OFF" && pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE",
+                "settings baseline restored after save/restore test");
+
+            // ---- networking: configured PlayFab + Photon ids kept, offline placeholder path for UI ----
+            Check(net != null && netUi != null && netUi.network == net, "NETWORK object + CassNetworkUI wired");
+            Check(CassNetwork.PhotonAppIdPlaceholder == "f4123351-594f-4b52-92e4-722a1b789ff0" &&
+                  CassNetwork.PlayFabTitleIdPlaceholder == "7900B",
+                "network constants carry the configured Photon + PlayFab ids");
+            Check(net != null && net.photonAppId == "f4123351-594f-4b52-92e4-722a1b789ff0" && net.playFabTitleId == "7900B",
+                "serialized NETWORK component keeps the real ids photon=" + (net != null ? net.photonAppId : "missing") +
+                " playfab=" + (net != null ? net.playFabTitleId : "missing"));
+            Check(net != null && net.IsPhotonConfigured && net.IsPlayFabConfigured && net.OnlineEnabled,
+                "real ids mark Photon + PlayFab configured / online enabled");
+            Check(!CassNetwork.AutoConnectEnabled && net != null && net.Status.Contains("OFFLINE"),
+                "smoke run auto-connect off keeps status offline=" + (net != null ? net.Status : "missing"));
+            // Legacy FILL_... scene values migrate to the configured ids.
+            if (net != null)
+            {
+                net.photonAppId = CassNetwork.LegacyPhotonAppId;
+                net.playFabTitleId = CassNetwork.LegacyPlayFabTitleId;
+                net.NormalizeIds();
+                Check(net.photonAppId == CassNetwork.PhotonAppIdPlaceholder && net.playFabTitleId == CassNetwork.PlayFabTitleIdPlaceholder &&
+                      net.IsPhotonConfigured && net.IsPlayFabConfigured,
+                    "legacy placeholder ids migrate to configured Photon + PlayFab ids");
+                // Deliberately force the offline path for the deterministic social UI checks below.
+                net.photonAppId = CassNetwork.LegacyPhotonAppId;
+                net.playFabTitleId = CassNetwork.LegacyPlayFabTitleId;
+                Check(!net.IsPhotonConfigured && !net.IsPlayFabConfigured && !net.OnlineEnabled,
+                    "legacy placeholder ids keep networking offline for UI checks");
+                Check(net.Status.Contains("OFFLINE"), "offline status shown=" + net.Status);
+            }
+
+            // ---- PlayFab progress sync: stable account id, cloud load/merge/save hooks ----
+            eco.ResetProgress();
+            int appliedCount0 = eco.CloudAppliedCount;
+            Check(eco.network == net, "CashLevelSystem wired to CassNetwork for cloud sync");
+            Check(!net.IsPlayFabLoggedIn && !net.SaveProgress(eco.Cash, eco.Level, eco.Xp), "cloud save is a no-op while offline / not logged in");
+            Check(eco.ApplyCloudProgress(3, 25f, 450), "cloud progress ahead of local is applied");
+            Check(eco.Level == 3 && Mathf.Abs(eco.Xp - 25f) < 0.01f && eco.Cash == 450 && eco.CloudSynced && eco.CloudAppliedCount == appliedCount0 + 1,
+                "cloud merge applies lvl=3 xp=25 cash=450 -> level=" + eco.Level + " xp=" + eco.Xp.ToString("0.0") + " cash=" + eco.Cash);
+            Check(eco.MultiplierCap >= 2f && eco.Heat <= 0.001f, "cloud load resets heat + keeps multiplier cap");
+            RunOnce(hudUpdate, hud);
+            Check(hud.popupText.text.Contains("CLOUD PROGRESS LOADED"), "HUD popup announces cloud progress='" + hud.popupText.text + "'");
+            int appliedBeforeLocalAhead = eco.CloudAppliedCount;
+            bool cloudAhead2 = eco.ApplyCloudProgress(1, 0f, 5);
+            Check(!cloudAhead2 && eco.Level == 3 && eco.Cash == 450 && eco.CloudAppliedCount == appliedBeforeLocalAhead,
+                "local progress ahead of cloud is kept level=" + eco.Level + " cash=" + eco.Cash);
+            int appliedBeforeCashAhead = eco.CloudAppliedCount;
+            eco.ApplyCloudProgress(3, 25f, 550);
+            Check(eco.Cash == 550 && eco.CloudAppliedCount == appliedBeforeCashAhead + 1,
+                "cloud cash ahead at the same level/xp replaces local cash=" + eco.Cash);
+            // PlayFab GetUserData payload parsing (records the live account returns).
+            Dictionary<string, UserDataRecord> cloudData = new Dictionary<string, UserDataRecord>
+            {
+                { CassNetwork.CloudLevelKey, new UserDataRecord { Value = "7" } },
+                { CassNetwork.CloudXpKey, new UserDataRecord { Value = "42.5" } },
+                { CassNetwork.CloudCashKey, new UserDataRecord { Value = "1234" } }
+            };
+            int pLevel, pCash; float pXp;
+            Check(CassNetwork.TryParseCloudProgress(cloudData, out pLevel, out pXp, out pCash) && pLevel == 7 && Mathf.Abs(pXp - 42.5f) < 0.001f && pCash == 1234,
+                "PlayFab GetUserData payload parses level=" + pLevel + " xp=" + pXp.ToString("0.0") + " cash=" + pCash);
+            Check(!CassNetwork.TryParseCloudProgress(new Dictionary<string, UserDataRecord>(), out pLevel, out pXp, out pCash),
+                "empty PlayFab data reports no saved progress");
+            // End-to-end: PlayFab load callback -> CassNetwork event -> CashLevelSystem merge.
+            MethodInfo onCloudDataLoaded = typeof(CassNetwork).GetMethod("OnCloudDataLoaded", BindingFlags.NonPublic | BindingFlags.Instance);
+            int loadsBefore = net.CloudLoadSuccesses;
+            int appliedBeforeCallback = eco.CloudAppliedCount;
+            InvokeArgs(onCloudDataLoaded, net, new GetUserDataResult { Data = cloudData });
+            Check(net.CloudLoadSuccesses == loadsBefore + 1 && eco.CloudAppliedCount == appliedBeforeCallback + 1 &&
+                  eco.Level == 7 && eco.Cash == 1234 && Mathf.Abs(eco.Xp - 42.5f) < 0.01f,
+                "PlayFab progress callback syncs into level=" + eco.Level + " xp=" + eco.Xp.ToString("0.0") + " cash=" + eco.Cash);
+            int appliedBeforeEmpty = eco.CloudAppliedCount;
+            InvokeArgs(onCloudDataLoaded, net, new GetUserDataResult { Data = new Dictionary<string, UserDataRecord>() });
+            Check(eco.CloudAppliedCount == appliedBeforeEmpty && eco.Level == 7 && eco.Cash == 1234 && eco.CloudSynced,
+                "new PlayFab account keeps + uploads local save instead of wiping it");
+            Check(eco.CloudPushRequested == 0, "offline cloud pushes are never counted as queued");
+
+            // Stable account: first launch creates once, every later login reuses the same custom id + account.
+            string oldCustom = PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, "");
+            string oldPf = PlayerPrefs.GetString(CassNetwork.PlayFabIdPrefKey, "");
+            net.ClearLoginState();
+            PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.PlayFabIdPrefKey);
+            string freshCustom = net.CustomId;
+            Check(!string.IsNullOrEmpty(freshCustom) && freshCustom.StartsWith("CASS-") && freshCustom == PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, ""),
+                "first run generates + persists a PlayFab custom id id=" + freshCustom);
+            LoginWithCustomIDRequest firstReq = net.BuildLoginRequest();
+            Check(firstReq.CustomId == freshCustom && firstReq.CreateAccount == true, "first-ever login creates the account with that custom id");
+            net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_TEST_ACCOUNT", NewlyCreated = true });
+            Check(net.IsPlayFabLoggedIn && net.LastAccountNewlyCreated && net.PlayFabId == "PF_TEST_ACCOUNT" &&
+                  PlayerPrefs.GetString(CassNetwork.PlayFabIdPrefKey, "") == "PF_TEST_ACCOUNT",
+                "login stores PlayFabId on the account newlyCreated=" + net.LastAccountNewlyCreated);
+            net.ClearLoginState(); // next launch: session cleared, prefs persist
+            Check(!net.IsPlayFabLoggedIn && net.CustomId == freshCustom && net.HasLinkedAccount,
+                "relaunch clears session but keeps the same custom id + linked account");
+            LoginWithCustomIDRequest secondReq = net.BuildLoginRequest();
+            Check(secondReq.CustomId == freshCustom && secondReq.CreateAccount == false,
+                "returning login reuses the same custom id with CreateAccount=false");
+            net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_TEST_ACCOUNT", NewlyCreated = false });
+            Check(net.IsPlayFabLoggedIn && !net.LastAccountNewlyCreated && net.CustomId == freshCustom,
+                "returning login resolves the same PlayFab account, no new account created");
+            net.ClearLoginState();
+            if (oldCustom.Length > 0) PlayerPrefs.SetString(CassNetwork.CustomIdPrefKey, oldCustom); else PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
+            if (oldPf.Length > 0) PlayerPrefs.SetString(CassNetwork.PlayFabIdPrefKey, oldPf); else PlayerPrefs.DeleteKey(CassNetwork.PlayFabIdPrefKey);
+            PlayerPrefs.Save();
+            net.ClearLoginState();
+            eco.ResetProgress();
+
+            Check(net.voiceClient != null && net.voiceRecorder != null && net.voiceClient.PrimaryRecorder == net.voiceRecorder,
+                "PunVoiceClient + primary Recorder wired");
+            Check(net.voiceClient.SpeakerPrefab != null && net.voiceClient.SpeakerPrefab.GetComponent<Photon.Voice.Unity.Speaker>() != null,
+                "voice SpeakerPrefab template wired");
+            Check(CassNetwork.NormalizeRoomName("  cass room! ") == "CASS ROOM", "room name normalizer=" + CassNetwork.NormalizeRoomName("  cass room! "));
+            Check(CassNetwork.NormalizeRoomName("   ") == "", "blank room name rejected");
+            Check(CassNetwork.NormalizeRoomName("abcdefghijklmnopqrstuvwxyz").Length == CassNetwork.MaxRoomNameLength, "room name capped at " + CassNetwork.MaxRoomNameLength);
+            string randomCode = CassNetwork.GenerateRoomCode();
+            bool codeOk = randomCode.Length == CassNetwork.RoomCodeLength;
+            for (int i = 0; codeOk && i < randomCode.Length; i++) codeOk = CassNetwork.CodeChars.IndexOf(randomCode[i]) >= 0;
+            Check(codeOk, "random room code is 4 letters from CodeChars code=" + randomCode);
+
+            Transform hudRoot = GameObject.Find("HUD_CANVAS") != null ? GameObject.Find("HUD_CANVAS").transform : null;
+            Check(hudRoot != null && hudRoot.Find("SOCIAL_BAR/BTN_ROOM") != null && hudRoot.Find("SOCIAL_BAR/BTN_CHAT") != null &&
+                  hudRoot.Find("SOCIAL_BAR/BTN_VOICE") != null, "ROOM / CHAT / VOICE buttons built on HUD");
+            Check(hudRoot != null && hudRoot.Find("ROOM_PANEL") != null && hudRoot.Find("CHAT_PANEL") != null && hudRoot.Find("PAUSE_MENU") != null,
+                "ROOM_PANEL + CHAT_PANEL + PAUSE_MENU present");
+            Check(netUi.roomButton != null && netUi.chatButton != null && netUi.voiceButton != null && netUi.voiceButtonLabel != null,
+                "social button references wired");
+            Check(!netUi.roomPanel.activeSelf && !netUi.chatPanel.activeSelf && !CassNetworkUI.AnyModalOpen, "room + chat panels start hidden");
+            Check(netUi.voiceButtonLabel.text == "VOICE: ON" && !net.VoiceMuted && net.voiceRecorder.TransmitEnabled, "voice starts unmuted label=" + netUi.voiceButtonLabel.text);
+            Check(!CassNetworkUI.BlocksGameplay, "gameplay input free while panels closed");
+
+            // ROOM panel open, focus + type a custom room name
+            netUi.OpenRoomPanel();
+            Check(netUi.roomPanel.activeSelf && CassNetworkUI.AnyModalOpen && CassNetworkUI.BlocksGameplay, "ROOM panel opens and blocks gameplay input");
+            Check(!netUi.leaveRoomButton.interactable, "LEAVE disabled while offline / not in room");
+            netUi.roomField.SetFocus(true);
+            Check(CassTextField.AnyFocused && netUi.roomField.Focused, "room text field takes focus");
+            TypeInto(netUi.roomField, "neo");
+            Check(netUi.roomField.Text == "NEO", "room field uppercases typed name=" + netUi.roomField.Text);
+            PressKeyOn(netUi.roomField, Key.Backspace);
+            Check(netUi.roomField.Text == "NE", "room field backspace=" + netUi.roomField.Text);
+            TypeInto(netUi.roomField, "w");
+            Check(netUi.roomField.Text == "NEW", "room field continues typing=" + netUi.roomField.Text);
+            PressKeyOn(netUi.roomField, Key.Enter);
+            Check(!netUi.roomField.Focused, "enter submits room field and releases focus");
+            Check(net.Status.Contains("OFFLINE") && net.ChatLog.Exists(l => l.Contains("ROOM UNAVAILABLE - OFFLINE")),
+                "CUSTOM ROOM offline fallback reports status=" + net.Status);
+            Check(!net.InRoom, "offline join does not pretend to be in a room");
+            Check(netUi.roomCodeText.text.Contains("—") && netUi.roomPlayersText.text == "NOT IN A ROOM", "room code + player list show empty state");
+
+            // RANDOM ROOM button offline
+            netUi.JoinRandom();
+            Check(net.ChatLog.Exists(l => l.Contains("RANDOM ROOM UNAVAILABLE - OFFLINE")), "RANDOM ROOM offline fallback logged");
+            netUi.LeaveRoom();
+            Check(!net.InRoom && net.Status.Contains("OFFLINE"), "LEAVE ROOM offline status=" + net.Status);
+
+            // CHAT panel open, type a message, Enter sends
+            netUi.OpenChatPanel();
+            Check(netUi.chatPanel.activeSelf && !netUi.roomPanel.activeSelf && CassNetworkUI.BlocksGameplay, "CHAT panel opens and closes ROOM panel");
+            netUi.chatField.SetFocus(true);
+            Check(CassTextField.AnyFocused, "chat text field takes focus");
+            TypeInto(netUi.chatField, "gg wp");
+            Check(netUi.chatField.Text == "gg wp", "chat field keeps typed case + space=" + netUi.chatField.Text);
+            PressKeyOn(netUi.chatField, Key.Enter);
+            Check(net.ChatLog.Exists(l => l == net.LocalPlayerName + ": gg wp"), "chat send appends local line for " + net.LocalPlayerName);
+            Check(net.ChatLog.Exists(l => l.Contains("OFFLINE - MESSAGE NOT SENT")), "chat offline notes message was not transmitted");
+            Check(netUi.chatField.Text == "", "chat field clears after send");
+            Check(netUi.chatLogText.text.Contains("gg wp"), "chat log widget shows sent message");
+            Check(netUi.chatField.Focused, "chat field keeps focus after send");
+
+            // VOICE mute toggle flips Recorder.TransmitEnabled + label
+            netUi.ToggleVoice();
+            Check(net.VoiceMuted && !net.voiceRecorder.TransmitEnabled && netUi.voiceButtonLabel.text == "VOICE: MUTED",
+                "VOICE button mutes mic + relabels=" + netUi.voiceButtonLabel.text);
+            netUi.ToggleVoice();
+            Check(!net.VoiceMuted && net.voiceRecorder.TransmitEnabled && netUi.voiceButtonLabel.text == "VOICE: ON",
+                "VOICE button unmutes mic + relabels=" + netUi.voiceButtonLabel.text);
+
+            // ESC closes the modal and gameplay unlocks
+            Check(CassNetworkUI.CloseModalOnEscape(), "ESC consumed while CHAT panel open");
+            Check(!netUi.chatPanel.activeSelf && !netUi.roomPanel.activeSelf && !CassTextField.AnyFocused && !CassNetworkUI.BlocksGameplay,
+                "closing panel clears focus and unlocks gameplay");
+            Check(!CassNetworkUI.CloseModalOnEscape(), "ESC passes through to pause menu when no modal open");
+            net.NormalizeIds();
+            Check(net.photonAppId == "f4123351-594f-4b52-92e4-722a1b789ff0" && net.playFabTitleId == "7900B" &&
+                  net.IsPhotonConfigured && net.IsPlayFabConfigured && net.OnlineEnabled,
+                "configured Photon + PlayFab ids active again after offline UI checks photon=" + net.photonAppId + " playfab=" + net.playFabTitleId);
+
+            // ---- scooter customise panel: recolour all parts + albedo/metallic finish ----
+            Check(custom != null && custom.scooterRoot != null && custom.scooterRoot.GetComponent<ScooterController>() != null,
+                "SCOOTER_CUSTOMISE component wired to the Scooter root");
+            Check(hudRoot.Find("SOCIAL_BAR/BTN_CUSTOMISE") != null && hudRoot.Find("CUSTOMISE_PANEL") != null,
+                "CUSTOMISE button + CUSTOMISE_PANEL built on HUD");
+            if (custom != null && custom.scooterRoot != null)
+            {
+                Check(custom.customiseButton != null && custom.panel != null && custom.closeButton != null &&
+                      custom.finishButton != null && custom.finishButtonLabel != null && custom.resetButton != null &&
+                      custom.redSlider != null && custom.greenSlider != null && custom.blueSlider != null &&
+                      custom.redValueText != null && custom.greenValueText != null && custom.blueValueText != null &&
+                      custom.colorPreview != null && custom.colorHexText != null && custom.statusText != null,
+                    "customise panel controls + readouts wired");
+                Check(!custom.PanelOpen && !ScooterCustomise.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                    "customise panel starts hidden and gameplay free");
+
+                custom.ResetCustomisation();
+                MeshRenderer[] scooterRenderers = custom.scooterRoot.GetComponentsInChildren<MeshRenderer>(true);
+                Check(scooterRenderers.Length >= 20 && custom.RendererCount == scooterRenderers.Length && custom.MaterialCount >= 3,
+                    "customise instances every scooter part renderers=" + custom.RendererCount + " mats=" + custom.MaterialCount);
+                Color[] originalColors = new Color[scooterRenderers.Length];
+                float[] originalMetallic = new float[scooterRenderers.Length];
+                float[] originalSmoothness = new float[scooterRenderers.Length];
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    Material m = scooterRenderers[i].sharedMaterial;
+                    originalColors[i] = m != null && m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : Color.black;
+                    originalMetallic[i] = m != null && m.HasProperty("_Metallic") ? m.GetFloat("_Metallic") : 0f;
+                    originalSmoothness[i] = m != null && m.HasProperty("_Smoothness") ? m.GetFloat("_Smoothness") : 0.5f;
+                }
+                Material blackAsset = AssetDatabase.LoadAssetAtPath<Material>("Assets/textures/Black.mat");
+                Color blackAssetBefore = blackAsset != null && blackAsset.HasProperty("_BaseColor") ? blackAsset.GetColor("_BaseColor") : Color.black;
+                Renderer[] playerRenderers = pc.GetComponentsInChildren<Renderer>(true);
+                Material playerMat = playerRenderers.Length > 0 ? playerRenderers[0].sharedMaterial : null;
+                Color playerColBefore = playerMat != null && playerMat.HasProperty("_BaseColor") ? playerMat.GetColor("_BaseColor") : Color.black;
+
+                custom.customiseButton.onClick.Invoke();
+                Check(custom.PanelOpen && custom.panel.activeSelf && ScooterCustomise.AnyModalOpen && CassNetworkUI.BlocksGameplay,
+                    "CUSTOMISE button opens panel and blocks gameplay input");
+                Check(Cursor.lockState == CursorLockMode.None && Cursor.visible, "customise panel releases cursor for the mouse");
+                custom.closeButton.onClick.Invoke();
+                Check(!custom.PanelOpen && !ScooterCustomise.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                    "CUSTOMISE close button closes panel and unlocks gameplay");
+                custom.customiseButton.onClick.Invoke();
+
+                custom.redSlider.value = 64f;
+                custom.greenSlider.value = 128f;
+                custom.blueSlider.value = 255f;
+                Color want = new Color(64f / 255f, 128f / 255f, 1f, 1f);
+                Check(custom.Customised && Mathf.Abs(custom.SelectedColor.r - want.r) < 0.002f &&
+                      Mathf.Abs(custom.SelectedColor.g - want.g) < 0.002f && Mathf.Abs(custom.SelectedColor.b - want.b) < 0.002f,
+                    "RGB sliders pick custom colour=" + ColorUtility.ToHtmlStringRGB(custom.SelectedColor));
+                Check(custom.redValueText.text == "64" && custom.greenValueText.text == "128" && custom.blueValueText.text == "255" &&
+                      custom.colorHexText.text == "#4080FF", "RGB value labels + hex follow sliders=" + custom.colorHexText.text);
+                bool allRecoloured = true;
+                int checkedMats = 0;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) { allRecoloured = false; continue; }
+                        checkedMats++;
+                        Color c = m.GetColor("_BaseColor");
+                        if (Mathf.Abs(c.r - want.r) > 0.01f || Mathf.Abs(c.g - want.g) > 0.01f || Mathf.Abs(c.b - want.b) > 0.01f)
+                            allRecoloured = false;
+                    }
+                }
+                Check(allRecoloured && checkedMats >= scooterRenderers.Length,
+                    "every scooter part recoloured to the chosen colour renderers=" + scooterRenderers.Length + " mats=" + checkedMats);
+                Check(custom.colorPreview != null && custom.colorPreview.color.r > 0.2f && custom.colorPreview.color.g > 0.4f && custom.colorPreview.color.b > 0.95f,
+                    "colour preview swatch follows chosen colour=" + custom.colorPreview.color);
+                Check(blackAsset != null && blackAsset.GetColor("_BaseColor") == blackAssetBefore,
+                    "source scooter material asset untouched (runtime clones only)");
+                Check(playerMat == null || playerMat.GetColor("_BaseColor") == playerColBefore,
+                    "player stickman material untouched by scooter recolour");
+                Check(custom.statusText.text.Contains(custom.RendererCount + " PARTS") && custom.statusText.text.Contains("#4080FF"),
+                    "customise status reports parts + custom colour='" + custom.statusText.text.Replace("\n", " / ") + "'");
+
+                custom.finishButton.onClick.Invoke();
+                bool allMetallic = true;
+                bool colourKept = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_Metallic") || !m.HasProperty("_Smoothness")) { allMetallic = false; continue; }
+                        if (m.GetFloat("_Metallic") < 0.9f || m.GetFloat("_Smoothness") < 0.8f) allMetallic = false;
+                        Color c = m.GetColor("_BaseColor");
+                        if (Mathf.Abs(c.r - want.r) > 0.01f || Mathf.Abs(c.g - want.g) > 0.01f || Mathf.Abs(c.b - want.b) > 0.01f)
+                            colourKept = false;
+                    }
+                }
+                Check(custom.MetallicMode && custom.finishButtonLabel.text == "FINISH: METALLIC" && allMetallic && colourKept,
+                    "METALLIC finish raises every part to metallic=" + ScooterCustomise.MetallicLevel + " and keeps chosen colour");
+                Check(custom.statusText.text.Contains("METALLIC"), "panel status reports METALLIC finish");
+                custom.finishButton.onClick.Invoke();
+                bool albedoBack = true;
+                for (int i = 0; i < scooterRenderers.Length; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_Metallic") || !m.HasProperty("_Smoothness")) { albedoBack = false; continue; }
+                        if (Mathf.Abs(m.GetFloat("_Metallic") - originalMetallic[i]) > 0.001f ||
+                            Mathf.Abs(m.GetFloat("_Smoothness") - originalSmoothness[i]) > 0.001f) albedoBack = false;
+                        Color c = m.GetColor("_BaseColor");
+                        if (Mathf.Abs(c.r - want.r) > 0.01f || Mathf.Abs(c.g - want.g) > 0.01f || Mathf.Abs(c.b - want.b) > 0.01f) albedoBack = false;
+                    }
+                }
+                Check(!custom.MetallicMode && custom.finishButtonLabel.text == "FINISH: ALBEDO" && albedoBack,
+                    "switching back to ALBEDO restores each part's original non-metal finish + keeps colour");
+                bool albedoRestoresOriginalFinish = true;
+                for (int i = 0; i < scooterRenderers.Length && albedoBack; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_Metallic") || !m.HasProperty("_Smoothness")) continue;
+                        if (!custom.MetallicMode &&
+                            (Mathf.Abs(m.GetFloat("_Metallic") - originalMetallic[i]) > 0.001f ||
+                             Mathf.Abs(m.GetFloat("_Smoothness") - originalSmoothness[i]) > 0.001f)) albedoRestoresOriginalFinish = false;
+                    }
+                }
+                Check(albedoRestoresOriginalFinish, "ALBEDO restores each part's own original metallic/smoothness");
+
+                // Persistence: save -> reset clears -> reload restores colour + finish.
+                Check(PlayerPrefs.GetInt(ScooterCustomise.PrefCustomised, 0) == 1 &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PrefRed, -1f) - want.r) < 0.001f &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PrefGreen, -1f) - want.g) < 0.001f &&
+                      Mathf.Abs(PlayerPrefs.GetFloat(ScooterCustomise.PrefBlue, -1f) - want.b) < 0.001f &&
+                      PlayerPrefs.GetInt(ScooterCustomise.PrefMetallic, 0) == 0,
+                    "custom colour saved to PlayerPrefs");
+                custom.finishButton.onClick.Invoke();
+                Check(PlayerPrefs.GetInt(ScooterCustomise.PrefMetallic, 0) == 1, "metallic finish saved to PlayerPrefs");
+                custom.resetButton.onClick.Invoke();
+                bool originalsRestored = !custom.Customised && !custom.MetallicMode &&
+                    PlayerPrefs.GetInt(ScooterCustomise.PrefCustomised, 0) == 0 && PlayerPrefs.GetInt(ScooterCustomise.PrefMetallic, 0) == 0;
+                for (int i = 0; i < scooterRenderers.Length && originalsRestored; i++)
+                {
+                    foreach (Material m in scooterRenderers[i].sharedMaterials)
+                    {
+                        if (m == null || !m.HasProperty("_BaseColor")) continue;
+                        Color c = m.GetColor("_BaseColor");
+                        Color o = originalColors[i];
+                        if (Mathf.Abs(c.r - o.r) > 0.01f || Mathf.Abs(c.g - o.g) > 0.01f || Mathf.Abs(c.b - o.b) > 0.01f) originalsRestored = false;
+                        if (m.HasProperty("_Metallic") && Mathf.Abs(m.GetFloat("_Metallic") - originalMetallic[i]) > 0.001f) originalsRestored = false;
+                    }
+                }
+                Check(originalsRestored, "RESET button restores original part colours, albedo finish and clears save");
+                PlayerPrefs.SetInt(ScooterCustomise.PrefCustomised, 1);
+                PlayerPrefs.SetFloat(ScooterCustomise.PrefRed, want.r);
+                PlayerPrefs.SetFloat(ScooterCustomise.PrefGreen, want.g);
+                PlayerPrefs.SetFloat(ScooterCustomise.PrefBlue, want.b);
+                PlayerPrefs.SetInt(ScooterCustomise.PrefMetallic, 1);
+                PlayerPrefs.Save();
+                custom.LoadSavedState();
+                Material firstMat = scooterRenderers[0].sharedMaterial;
+                Color reloadCol = firstMat.HasProperty("_BaseColor") ? firstMat.GetColor("_BaseColor") : Color.black;
+                Check(custom.Customised && custom.MetallicMode && custom.finishButtonLabel.text == "FINISH: METALLIC" &&
+                      Mathf.Abs(reloadCol.r - want.r) < 0.01f && Mathf.Abs(reloadCol.g - want.g) < 0.01f && Mathf.Abs(reloadCol.b - want.b) < 0.01f &&
+                      firstMat.GetFloat("_Metallic") >= 0.9f && Mathf.Approximately(custom.redSlider.value, 64f) &&
+                      Mathf.Approximately(custom.greenSlider.value, 128f) && Mathf.Approximately(custom.blueSlider.value, 255f) &&
+                      custom.colorHexText.text == "#4080FF",
+                    "reload restores saved colour + metallic finish + sliders");
+                custom.resetButton.onClick.Invoke();
+                Check(CassNetworkUI.CloseModalOnEscape(), "ESC closes CUSTOMISE panel");
+                Check(!custom.PanelOpen && !ScooterCustomise.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                    "customise panel closed by ESC and gameplay unblocked");
+                custom.OpenPanel();
+                netUi.OpenRoomPanel();
+                Check(!custom.PanelOpen && netUi.roomPanel.activeSelf, "opening ROOM panel closes CUSTOMISE panel");
+                netUi.ClosePanels();
+                custom.OpenPanel();
+                netUi.OpenChatPanel();
+                Check(!custom.PanelOpen && netUi.chatPanel.activeSelf, "opening CHAT panel closes CUSTOMISE panel");
+                netUi.ClosePanels();
+                Check(!custom.PanelOpen && !netUi.roomPanel.activeSelf && !netUi.chatPanel.activeSelf && !CassNetworkUI.BlocksGameplay,
+                    "all panels closed after customise + social checks");
+            }
+
+            // ---- pause menu ----
+            if (custom != null && custom.scooterRoot != null) custom.OpenPanel();
+            pause.SetPaused(true);
+            Check(Time.timeScale == 0f && pause.menuRoot.activeSelf && (custom == null || !custom.PanelOpen),
+                "pause freezes time, opens menu and closes customise panel");
+            pause.SetPaused(false);
+            Check(Time.timeScale == 1f && !pause.menuRoot.activeSelf, "resume restores time and closes menu");
+
+            // ---- max speed setting ----
+            float oldMax = GameSettings.MaxSpeedKmh;
+            GameSettings.MaxSpeedKmh = 200f;
+            Check(Mathf.Abs(GameSettings.MaxSpeedMs - 200f / 3.6f) < 0.01f, "max speed slider applies 200 km/h -> " + GameSettings.MaxSpeedMs.ToString("0.00") + " m/s");
+            GameSettings.MaxSpeedKmh = 5f;
+            Check(Mathf.Approximately(GameSettings.MaxSpeedKmh, 10f), "max speed clamps to the 10 km/h minimum got=" + GameSettings.MaxSpeedKmh);
+            GameSettings.MaxSpeedKmh = oldMax;
+            Check(Mathf.Approximately(GameSettings.DEFAULT_SPEED_KMH, 70f) && Mathf.Approximately(pause.speedSlider.minValue, 10f),
+                "max speed slider min=" + pause.speedSlider.minValue + " default=70");
+
+            // ---- acceleration + braking sliders (10 - 70, 40 = default, 70 = stock) ----
+            Check(pause.accelSlider != null && pause.brakeSlider != null && pause.accelValueText != null && pause.brakeValueText != null,
+                "pause accel + brake sliders wired");
+            Check(Mathf.Approximately(GameSettings.DEFAULT_DRIVE, 40f) &&
+                  Mathf.Approximately(GameSettings.AccelerationSetting, 40f) &&
+                  Mathf.Approximately(GameSettings.BrakingSetting, 40f) &&
+                  Mathf.Abs(GameSettings.AccelerationMs2 - GameSettings.STOCK_ACCELERATION * (40f / 70f)) < 0.001f &&
+                  Mathf.Abs(GameSettings.BrakeDecelerationMs2 - GameSettings.STOCK_BRAKE_DECEL * (40f / 70f)) < 0.001f &&
+                  pause.accelValueText.text == "40" && pause.brakeValueText.text == "40",
+                "accel/brake default 40 -> accel=" + GameSettings.AccelerationMs2.ToString("0.00") + " brake=" + GameSettings.BrakeDecelerationMs2.ToString("0.00") + " label=" + pause.accelValueText.text);
+            Check(PlayerPrefs.GetInt(GameSettings.KEY_DRIVE_VERSION, 0) == GameSettings.DRIVE_VERSION,
+                "drive version migrated to " + GameSettings.DRIVE_VERSION + " got " + PlayerPrefs.GetInt(GameSettings.KEY_DRIVE_VERSION, 0));
+            pause.accelSlider.value = 35f;
+            Check(Mathf.Abs(GameSettings.AccelerationSetting - 35f) < 0.01f &&
+                  Mathf.Abs(GameSettings.AccelerationMs2 - GameSettings.STOCK_ACCELERATION * 0.5f) < 0.001f &&
+                  pause.accelValueText.text == "35",
+                "accel slider 35 halves accel -> " + GameSettings.AccelerationMs2.ToString("0.00") + " label=" + pause.accelValueText.text);
+            pause.brakeSlider.value = 20f;
+            Check(Mathf.Abs(GameSettings.BrakingSetting - 20f) < 0.01f &&
+                  pause.brakeValueText.text == "20" &&
+                  Mathf.Abs(GameSettings.BrakeDecelerationMs2 - GameSettings.STOCK_BRAKE_DECEL * (20f / 70f)) < 0.001f,
+                "brake slider 20 scales braking -> " + GameSettings.BrakeDecelerationMs2.ToString("0.00") + " label=" + pause.brakeValueText.text);
+            Check(Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_ACCEL, -1f), 35f) && Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_BRAKE, -1f), 20f),
+                "accel/brake settings persisted accel=" + PlayerPrefs.GetFloat(GameSettings.KEY_ACCEL, -1f) + " brake=" + PlayerPrefs.GetFloat(GameSettings.KEY_BRAKE, -1f));
+            pause.accelSlider.value = 70f; pause.brakeSlider.value = 70f;
+            Check(Mathf.Abs(GameSettings.AccelerationSetting - 70f) < 0.01f && Mathf.Abs(GameSettings.BrakingSetting - 70f) < 0.01f &&
+                  Mathf.Abs(GameSettings.AccelerationMs2 - GameSettings.STOCK_ACCELERATION) < 0.001f &&
+                  Mathf.Abs(GameSettings.BrakeDecelerationMs2 - GameSettings.STOCK_BRAKE_DECEL) < 0.001f,
+                "accel/brake sliders return to 70 stock");
+            pause.accelSlider.value = 40f; pause.brakeSlider.value = 40f;
+            Check(Mathf.Approximately(GameSettings.AccelerationSetting, 40f) && Mathf.Approximately(GameSettings.BrakingSetting, 40f),
+                "accel/brake sliders back at default 40");
+
+            // ---- police difficulty buttons + persistence ----
+            Check(pause.policeOffButton != null && pause.policeEasyButton != null && pause.policeMediumButton != null && pause.policeHardButton != null &&
+                  pause.policeModeText != null, "pause police buttons wired");
+            pause.policeEasyButton.onClick.Invoke();
+            Check(GameSettings.PoliceMode == PoliceMode.EASY && PlayerPrefs.GetInt(GameSettings.KEY_POLICE, -1) == 1 &&
+                  Mathf.Approximately(GameSettings.CurrentPoliceChaseKmh, 50f),
+                "EASY button sets mode + 50 km/h chase cap=" + GameSettings.CurrentPoliceChaseKmh);
+            pause.policeMediumButton.onClick.Invoke();
+            Check(GameSettings.PoliceMode == PoliceMode.MEDIUM && Mathf.Approximately(GameSettings.CurrentPoliceChaseKmh, 80f),
+                "MEDIUM button sets 80 km/h chase cap=" + GameSettings.CurrentPoliceChaseKmh);
+            pause.policeHardButton.onClick.Invoke();
+            Check(GameSettings.PoliceMode == PoliceMode.HARD && Mathf.Approximately(GameSettings.CurrentPoliceChaseKmh, 120f),
+                "HARD button sets 120 km/h chase cap=" + GameSettings.CurrentPoliceChaseKmh);
+            pause.policeOffButton.onClick.Invoke();
+            Check(GameSettings.PoliceMode == PoliceMode.OFF && PlayerPrefs.GetInt(GameSettings.KEY_POLICE, -1) == 0,
+                "OFF button sets police off + persisted");
+            Check(pause.policeModeText.text == "OFF", "police mode label follows selection=" + pause.policeModeText.text);
+            pause.policeOffButton.onClick.Invoke();
+
+            // ---- CITY MAP minimap HUD + remote player markers ----
+            Check(mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null,
+                "MINIMAP widget exists under HUD_CANVAS with map image, header and footer");
+            if (mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null && net != null)
+            {
+                RectTransform miniRt = (RectTransform)mini.transform;
+                Check(mini.transform.parent != null && mini.transform.parent.name == "HUD_CANVAS" &&
+                      miniRt.anchorMin == Vector2.zero && miniRt.anchorMax == Vector2.zero && miniRt.pivot == Vector2.zero,
+                    "MINIMAP anchored to the bottom-left corner of the HUD pos=" + miniRt.anchoredPosition.ToString("0"));
+                int miniIdx = mini.transform.GetSiblingIndex();
+                Transform roomPanelT = mini.transform.parent.Find("ROOM_PANEL");
+                Transform pauseT = mini.transform.parent.Find("PAUSE_MENU");
+                int panelIdx = roomPanelT != null ? roomPanelT.GetSiblingIndex() : int.MaxValue;
+                int pauseIdx = pauseT != null ? pauseT.GetSiblingIndex() : int.MaxValue;
+                Check(miniIdx < panelIdx && miniIdx < pauseIdx, "MINIMAP draws behind room/chat panels and pause menu sibling=" + miniIdx + " room=" + panelIdx + " pause=" + pauseIdx);
+                Check(mini.player != null && mini.network != null && net.positionSource != null,
+                    "MINIMAP wired to local player + CassNetwork wired to positionSource");
+                Check(mini.MapTexture != null && mini.mapImage.texture == mini.MapTexture &&
+                      mini.MapTexture.width == mini.texWidth && mini.MapTexture.height == mini.texHeight,
+                    "MINIMAP texture generated size=" + (mini.MapTexture != null ? mini.MapTexture.width + "x" + mini.MapTexture.height : "null"));
+
+                Invoke(miniUpdate, mini);
+                mini.Redraw();
+                Check(mini.RemoteMarkerCount == 0 && mini.TotalPlayers == 1 && mini.footerText.text == "SOLO",
+                    "MINIMAP solo shows local rider only footer=" + mini.footerText.text + " total=" + mini.TotalPlayers);
+
+                // Static town: road pixel at (2,14) vs suburban block interior pixel at (20,50).
+                Color32 roadCol = Texel(mini.MapTexture, mini.WorldToTexture(2f, 14f));
+                Color32 blockCol = Texel(mini.MapTexture, mini.WorldToTexture(20f, 50f));
+                Check(roadCol.r >= 50 && roadCol.b >= 60 && blockCol.g > blockCol.r + 10 && blockCol.r < 40,
+                    "MINIMAP base map draws roads and blocks roadPx=" + roadCol + " blockPx=" + blockCol);
+
+                // Expanded map: extents cover the ground slab, river shows blue, highway curve is asphalt.
+                Check(Mathf.Approximately(mini.worldMinX, CassWorldLayout.GroundXMin) && Mathf.Approximately(mini.worldMaxX, CassWorldLayout.GroundXMax) &&
+                      Mathf.Approximately(mini.worldMinZ, CassWorldLayout.GroundZMin) && Mathf.Approximately(mini.worldMaxZ, CassWorldLayout.GroundZMax) &&
+                      mini.texWidth == 575 && mini.texHeight == 259,
+                    "MINIMAP extents match expanded world tex=" + mini.texWidth + "x" + mini.texHeight);
+                Color32 riverCol = Texel(mini.MapTexture, mini.WorldToTexture(213f, 0f));
+                Check(riverCol.b > riverCol.r + 40 && riverCol.b > 90, "MINIMAP draws the river east of the grid riverPx=" + riverCol);
+                List<CassWorldLayout.HighwayPoint> hwPts = CassWorldLayout.SampleHighway();
+                CassWorldLayout.HighwayPoint hwMid = CassWorldLayout.EvaluateHighway(hwPts, 200f);
+                Color32 hwCol = Texel(mini.MapTexture, mini.WorldToTexture(hwMid.Pos.x, hwMid.Pos.y));
+                Check(hwCol.r >= 50 && hwCol.b >= 60 && hwCol.b > hwCol.g, "MINIMAP draws the highway curve at s=200 (" + hwMid.Pos.x.ToString("0") + "," + hwMid.Pos.y.ToString("0") + ") px=" + hwCol);
+                CassWorldLayout.HighwayPoint brMid = CassWorldLayout.EvaluateHighway(hwPts, 98f);
+                Color32 brCol = Texel(mini.MapTexture, mini.WorldToTexture(brMid.Pos.x, brMid.Pos.y));
+                Check(brCol.r >= 50 && brCol.b >= 60, "MINIMAP draws the bridge crossing the river at s=98 (" + brMid.Pos.x.ToString("0") + "," + brMid.Pos.y.ToString("0") + ") px=" + brCol);
+
+                // Long straight highway: outbound leg, hairpin, return leg and river viaduct all rastered.
+                List<CassWorldLayout.HighwayPoint> miniLpts = CassWorldLayout.SampleLongHighway();
+                float miniLtotal = miniLpts[miniLpts.Count - 1].S;
+                CassWorldLayout.HighwayPoint lOut = CassWorldLayout.EvaluateLongHighway(miniLpts, 300f);
+                CassWorldLayout.HighwayPoint lPixOut = new CassWorldLayout.HighwayPoint { Pos = lOut.Pos + lOut.Right * 2.6f };
+                Color32 lOutCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixOut.Pos.x, lPixOut.Pos.y));
+                Check(lOutCol.r >= 45 && lOutCol.b >= 60 && lOutCol.b > lOutCol.g,
+                    "MINIMAP draws long highway outbound leg at (" + lPixOut.Pos.x.ToString("0") + "," + lPixOut.Pos.y.ToString("0") + ") px=" + lOutCol);
+                CassWorldLayout.HighwayPoint lRet = CassWorldLayout.EvaluateLongHighway(miniLpts, 800f);
+                CassWorldLayout.HighwayPoint lPixRet = new CassWorldLayout.HighwayPoint { Pos = lRet.Pos + lRet.Right * 2.6f };
+                Color32 lRetCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixRet.Pos.x, lPixRet.Pos.y));
+                Check(lRetCol.r >= 45 && lRetCol.b >= 60 && lRetCol.b > lRetCol.g,
+                    "MINIMAP draws long highway return leg at (" + lPixRet.Pos.x.ToString("0") + "," + lPixRet.Pos.y.ToString("0") + ") px=" + lRetCol);
+                CassWorldLayout.HighwayPoint lApex = CassWorldLayout.EvaluateLongHighway(miniLpts, miniLtotal * 0.5f);
+                CassWorldLayout.HighwayPoint lPixApex = new CassWorldLayout.HighwayPoint { Pos = lApex.Pos + lApex.Right * 2.2f };
+                Color32 lApexCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixApex.Pos.x, lPixApex.Pos.y));
+                Check(lApex.Pos.x > 675f && lApexCol.r >= 45 && lApexCol.b >= 60,
+                    "MINIMAP draws the 180 hairpin at (" + lApex.Pos.x.ToString("0") + "," + lApex.Pos.y.ToString("0") + ") px=" + lApexCol);
+                CassWorldLayout.HighwayPoint lViaduct = CassWorldLayout.EvaluateLongHighway(miniLpts, 85f);
+                CassWorldLayout.HighwayPoint lPixViaduct = new CassWorldLayout.HighwayPoint { Pos = lViaduct.Pos + lViaduct.Right * 6.6f };
+                Color32 lViaductCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixViaduct.Pos.x, lPixViaduct.Pos.y));
+                Check(lViaductCol.r >= 130 && lViaductCol.g >= 130 && lViaductCol.b >= 140,
+                    "MINIMAP draws long highway river viaduct in bridge colour at (" + lViaduct.Pos.x.ToString("0") + "," + lViaduct.Pos.y.ToString("0") + ") px=" + lViaductCol);
+
+                // Bumpy offroad bowl: low green edges and high tan hilltops.
+                Color32 offLowCol = Texel(mini.MapTexture, mini.WorldToTexture(430f, -78f));
+                Color32 offHighCol = Texel(mini.MapTexture, mini.WorldToTexture(476f, -48f));
+                Check(offLowCol.g > offLowCol.r && offLowCol.b < offLowCol.g - 15 &&
+                      offHighCol.r > 100 && offHighCol.r > offHighCol.g && offHighCol.g > offHighCol.b + 20 && offHighCol.r > offLowCol.r + 30,
+                    "MINIMAP draws offroad hillshade low=" + offLowCol + " high=" + offHighCol);
+
+                // Remote player event -> stored -> marker stamped at the right spot.
+                Hashtable posData = new Hashtable();
+                posData["x"] = 12f; posData["y"] = 0.21f; posData["z"] = -6f; posData["yaw"] = 45f;
+                InvokeArgs(netHandlePosition, net, 77, posData);
+                Check(net.RemotePlayers.Count == 1 && Vector3.Distance(net.RemotePlayers[0].Position, new Vector3(12f, 0.21f, -6f)) < 0.001f &&
+                      net.RemotePlayers[0].ActorNumber == 77,
+                    "CassNetwork stores remote rider from position event actor=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].ActorNumber.ToString() : "none") +
+                    " nick=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].NickName : "-"));
+                mini.Redraw();
+                Color32 rpCol = Texel(mini.MapTexture, mini.WorldToTexture(12f, -6f));
+                Check(mini.RemoteMarkerCount == 1 && mini.TotalPlayers == 2 && mini.footerText.text == "PLAYERS: 2",
+                    "MINIMAP shows 1 other player footer=" + mini.footerText.text + " total=" + mini.TotalPlayers);
+                Check(rpCol.b > 220 && rpCol.g > 180 && rpCol.r < 140, "MINIMAP remote marker drawn at its world position colour=" + rpCol);
+                Color32 farCol = Texel(mini.MapTexture, mini.WorldToTexture(70f, 60f));
+                Check(!(farCol.b > 220 && farCol.g > 180 && farCol.r < 140), "MINIMAP marker only stamped at the remote position farPx=" + farCol);
+
+                // Second event from same actor moves the dot, no duplicate and no ghost.
+                posData = new Hashtable();
+                posData["x"] = 30f; posData["y"] = 0.2f; posData["z"] = 20f; posData["yaw"] = 10f;
+                InvokeArgs(netHandlePosition, net, 77, posData);
+                mini.Redraw();
+                Color32 movedCol = Texel(mini.MapTexture, mini.WorldToTexture(30f, 20f));
+                Color32 oldCol = Texel(mini.MapTexture, mini.WorldToTexture(12f, -6f));
+                Check(net.RemotePlayers.Count == 1 && mini.RemoteMarkerCount == 1 &&
+                      movedCol.b > 220 && movedCol.g > 180 && movedCol.r < 140 &&
+                      !(oldCol.b > 220 && oldCol.g > 180 && oldCol.r < 140),
+                    "MINIMAP moves remote marker with the player, old spot restored movedCol=" + movedCol + " oldCol=" + oldCol);
+
+                // Garbage packets ignored.
+                Hashtable bad = new Hashtable();
+                bad["x"] = float.NaN; bad["y"] = 0f; bad["z"] = 0f;
+                InvokeArgs(netHandlePosition, net, 78, bad);
+                Check(net.RemotePlayers.Count == 1, "CassNetwork rejects NaN position packets count=" + net.RemotePlayers.Count);
+
+                // Offline Update must not throw and clears room markers; minimap returns to solo.
+                Invoke(netUpdate, net);
+                mini.Redraw();
+                Check(net.RemotePlayers.Count == 0 && mini.RemoteMarkerCount == 0 && mini.TotalPlayers == 1 && mini.footerText.text == "SOLO",
+                    "CassNetwork.Update offline clears remote markers and MINIMAP returns to solo");
+            }
+
+            // ---- map environment: roads, pavements, houses, buildings under Map ----
+            SetEnvActive(true);
+            Transform mapT = GameObject.Find("Map") != null ? GameObject.Find("Map").transform : null;
+            Transform tRoads = mapT != null ? mapT.Find("ROADS") : null;
+            Transform tMarks = mapT != null ? mapT.Find("ROAD_MARKINGS") : null;
+            Transform tSide = mapT != null ? mapT.Find("SIDEWALKS") : null;
+            Transform tHouses = mapT != null ? mapT.Find("HOUSES") : null;
+            Transform tBld = mapT != null ? mapT.Find("BUILDINGS") : null;
+            Check(mapT != null && tRoads != null && tMarks != null && tSide != null && tHouses != null && tBld != null,
+                "Map has ROADS / ROAD_MARKINGS / SIDEWALKS / HOUSES / BUILDINGS children");
+            if (tRoads != null && tMarks != null && tSide != null && tHouses != null && tBld != null)
+            {
+                MeshFilter roadsMf = tRoads.GetComponent<MeshFilter>();
+                MeshFilter marksMf = tMarks.GetComponent<MeshFilter>();
+                MeshFilter sideMf = tSide.GetComponent<MeshFilter>();
+                MeshFilter housesMf = tHouses.GetComponent<MeshFilter>();
+                MeshFilter bldMf = tBld.GetComponent<MeshFilter>();
+                Check(roadsMf != null && roadsMf.sharedMesh != null && roadsMf.sharedMesh.vertexCount > 40 &&
+                      tRoads.GetComponent<MeshRenderer>() != null && tRoads.GetComponent<MeshRenderer>().sharedMaterial != null,
+                    "ROADS mesh + asphalt material verts=" + (roadsMf != null && roadsMf.sharedMesh != null ? roadsMf.sharedMesh.vertexCount : 0));
+                Check(tRoads.GetComponent<MeshCollider>() != null && tRoads.GetComponent<MeshCollider>().sharedMesh == roadsMf.sharedMesh,
+                    "ROADS has MeshCollider bound to the road mesh");
+                int roadCols = CassWorldLayout.RoadX.Length, roadRows = CassWorldLayout.RoadZ.Length;
+                float expectRoadW = CassWorldLayout.RoadX[roadCols - 1] - CassWorldLayout.RoadX[0] + CassWorldLayout.RoadHalf * 2f;
+                float expectRoadD = CassWorldLayout.RoadZ[roadRows - 1] - CassWorldLayout.RoadZ[0] + CassWorldLayout.RoadHalf * 2f;
+                Bounds roadBounds = roadsMf.sharedMesh.bounds;
+                Check(Mathf.Approximately(CassWorldLayout.RoadHalf, 6f) &&
+                      roadBounds.size.x > expectRoadW - 0.5f && roadBounds.size.z > expectRoadD - 0.5f &&
+                      roadBounds.size.x < expectRoadW + 0.5f && roadBounds.size.z < expectRoadD + 0.5f,
+                    "ROADS widened to half-width " + CassWorldLayout.RoadHalf + " m bounds=" + roadBounds.size.ToString("0.0") +
+                    " expect=" + expectRoadW.ToString("0.0") + "x" + expectRoadD.ToString("0.0"));
+                RaycastHit wideRoadHit;
+                bool hitWideRoad = Physics.Raycast(new Vector3(7.5f, 2f, -30f), Vector3.down, out wideRoadHit, 6f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitWideRoad && wideRoadHit.collider.gameObject.name == "ROADS" &&
+                      Mathf.Abs(wideRoadHit.point.y - (ClassGroundY(mapT) + CassWorldLayout.RoadLift)) < 0.05f,
+                    "widened road collider covers the extra 1.5 m lane edge at x=7.5 y=" + (hitWideRoad ? wideRoadHit.point.y.ToString("0.000") : "none") +
+                    " col=" + (hitWideRoad ? wideRoadHit.collider.name : "-"));
+                Check(marksMf != null && marksMf.sharedMesh != null && marksMf.sharedMesh.vertexCount > 400 && tMarks.GetComponent<MeshCollider>() == null,
+                    "ROAD_MARKINGS mesh built, no collider verts=" + (marksMf != null && marksMf.sharedMesh != null ? marksMf.sharedMesh.vertexCount : 0));
+                Check(sideMf != null && sideMf.sharedMesh != null && sideMf.sharedMesh.vertexCount > 400 && tSide.GetComponent<MeshCollider>() != null,
+                    "SIDEWALKS mesh + MeshCollider verts=" + (sideMf != null && sideMf.sharedMesh != null ? sideMf.sharedMesh.vertexCount : 0));
+                MeshRenderer housesMr = tHouses.GetComponent<MeshRenderer>();
+                Check(housesMf != null && housesMf.sharedMesh != null && housesMf.sharedMesh.vertexCount > 4000 && tHouses.GetComponent<MeshCollider>() != null &&
+                      housesMr != null && housesMr.sharedMaterials.Length == 9,
+                    "HOUSES mesh + 9 materials + MeshCollider verts=" + (housesMf != null && housesMf.sharedMesh != null ? housesMf.sharedMesh.vertexCount : 0));
+                MeshRenderer bldMr = tBld.GetComponent<MeshRenderer>();
+                Check(bldMf != null && bldMf.sharedMesh != null && bldMf.sharedMesh.vertexCount > 4000 && tBld.GetComponent<MeshCollider>() != null &&
+                      bldMr != null && bldMr.sharedMaterials.Length == 8,
+                    "BUILDINGS mesh + 8 materials + MeshCollider verts=" + (bldMf != null && bldMf.sharedMesh != null ? bldMf.sharedMesh.vertexCount : 0));
+                Bounds hb = housesMf.sharedMesh.bounds;
+                Bounds bb = bldMf.sharedMesh.bounds;
+                Check(hb.size.x > 120f && hb.size.z > 150f && hb.size.y > 2.5f, "HOUSES spread across the map bounds=" + hb.size.ToString("0"));
+                Check(bb.size.x > 40f && bb.size.z > 40f && bb.size.y > 9f, "BUILDINGS tower over the city blocks bounds=" + bb.size.ToString("0") + " roofY=" + bb.max.y.ToString("0.0"));
+                Debug.Log("[SMOKE] env log: houses verts=" + housesMf.sharedMesh.vertexCount + " tris=" + housesMf.sharedMesh.triangles.Length / 3 +
+                          " buildings verts=" + bldMf.sharedMesh.vertexCount + " tris=" + bldMf.sharedMesh.triangles.Length / 3 +
+                          " roadBounds=" + roadsMf.sharedMesh.bounds.size.ToString("0"));
+            }
+
+            // ---- expanded map: ground slab, curved highway, bridge, river ----
+            Transform tHwy = mapT != null ? mapT.Find("HIGHWAY") : null;
+            Transform tHwyMarks = mapT != null ? mapT.Find("HIGHWAY_MARKINGS") : null;
+            Transform tBridge = mapT != null ? mapT.Find("BRIDGE") : null;
+            Transform tRiver = mapT != null ? mapT.Find("RIVER") : null;
+            Transform tCube = mapT != null ? mapT.Find("Cube") : null;
+            Check(tHwy != null && tHwyMarks != null && tBridge != null && tRiver != null,
+                "Map has HIGHWAY / HIGHWAY_MARKINGS / BRIDGE / RIVER children");
+            if (tHwy != null && tHwyMarks != null && tBridge != null && tRiver != null)
+            {
+                MeshFilter hwyMf = tHwy.GetComponent<MeshFilter>();
+                MeshFilter bridgeMf = tBridge.GetComponent<MeshFilter>();
+                MeshFilter riverMf = tRiver.GetComponent<MeshFilter>();
+                Check(hwyMf != null && hwyMf.sharedMesh != null && hwyMf.sharedMesh.vertexCount > 300 &&
+                      tHwy.GetComponent<MeshCollider>() != null && tHwy.GetComponent<MeshCollider>().sharedMesh == hwyMf.sharedMesh &&
+                      tHwy.GetComponent<MeshRenderer>() != null && tHwy.GetComponent<MeshRenderer>().sharedMaterials.Length == 2,
+                    "HIGHWAY mesh + asphalt/concrete materials + MeshCollider verts=" + (hwyMf != null && hwyMf.sharedMesh != null ? hwyMf.sharedMesh.vertexCount : 0));
+                Check(tHwyMarks.GetComponent<MeshFilter>() != null && tHwyMarks.GetComponent<MeshFilter>().sharedMesh != null &&
+                      tHwyMarks.GetComponent<MeshFilter>().sharedMesh.vertexCount > 200 && tHwyMarks.GetComponent<MeshCollider>() == null,
+                    "HIGHWAY_MARKINGS mesh built, render only verts=" + (tHwyMarks.GetComponent<MeshFilter>() != null && tHwyMarks.GetComponent<MeshFilter>().sharedMesh != null ? tHwyMarks.GetComponent<MeshFilter>().sharedMesh.vertexCount : 0));
+                Check(bridgeMf != null && bridgeMf.sharedMesh != null && bridgeMf.sharedMesh.vertexCount > 400 &&
+                      tBridge.GetComponent<MeshCollider>() != null && tBridge.GetComponent<MeshCollider>().sharedMesh == bridgeMf.sharedMesh &&
+                      tBridge.GetComponent<MeshRenderer>() != null && tBridge.GetComponent<MeshRenderer>().sharedMaterials.Length == 2,
+                    "BRIDGE mesh (slab/parapets/piers/towers/cables) + MeshCollider verts=" + (bridgeMf != null && bridgeMf.sharedMesh != null ? bridgeMf.sharedMesh.vertexCount : 0));
+                Check(riverMf != null && riverMf.sharedMesh != null && tRiver.GetComponent<MeshRenderer>() != null && tRiver.GetComponent<MeshCollider>() == null,
+                    "RIVER mesh render only verts=" + (riverMf != null && riverMf.sharedMesh != null ? riverMf.sharedMesh.vertexCount : 0));
+
+                Bounds hwyB = hwyMf.sharedMesh.bounds;
+                Bounds brB = bridgeMf.sharedMesh.bounds;
+                Check(hwyB.size.x > 140f && hwyB.size.z > 140f && hwyB.max.y > 5f,
+                    "HIGHWAY sweeps deep into the eastern expansion bounds center=" + hwyB.center.ToString("0") + " size=" + hwyB.size.ToString("0"));
+                Check(brB.center.x > CassWorldLayout.RiverXMin - 15f && brB.center.x < CassWorldLayout.RiverXMax + 15f && brB.max.y > 18f,
+                    "BRIDGE spans the river with tall pylons center=" + brB.center.ToString("0") + " maxY=" + brB.max.y.ToString("0.0"));
+
+                if (tCube != null && tCube.GetComponent<Renderer>() != null)
+                {
+                    Bounds cubeB = tCube.GetComponent<Renderer>().bounds;
+                    Check(cubeB.min.x <= CassWorldLayout.GroundXMin + 1f && cubeB.max.x >= CassWorldLayout.GroundXMax - 1f &&
+                          cubeB.min.z <= CassWorldLayout.GroundZMin + 1f && cubeB.max.z >= CassWorldLayout.GroundZMax - 1f,
+                        "ground slab resized to expanded extents x=" + cubeB.min.x.ToString("0") + ".." + cubeB.max.x.ToString("0") +
+                        " z=" + cubeB.min.z.ToString("0") + ".." + cubeB.max.z.ToString("0"));
+                }
+
+                // Highway crosses the river inside the bridge span.
+                List<CassWorldLayout.HighwayPoint> pts = CassWorldLayout.SampleHighway();
+                float total = pts[pts.Count - 1].S;
+                float brMinX = float.MaxValue, brMaxX = float.MinValue;
+                for (float s = CassWorldLayout.BridgeStartS; s <= CassWorldLayout.BridgeEndS; s += 1f)
+                {
+                    CassWorldLayout.HighwayPoint p = CassWorldLayout.EvaluateHighway(pts, s);
+                    brMinX = Mathf.Min(brMinX, p.Pos.x);
+                    brMaxX = Mathf.Max(brMaxX, p.Pos.x);
+                }
+                Check(brMinX <= CassWorldLayout.RiverXMin && brMaxX >= CassWorldLayout.RiverXMax && total > 360f,
+                    "bridge span covers the full river width x=" + brMinX.ToString("0.0") + ".." + brMaxX.ToString("0.0") + " totalLen=" + total.ToString("0.0"));
+
+                Physics.SyncTransforms();
+                // Deck raycast mid-bridge: lands on the HIGHWAY surface 5.5 m up.
+                CassWorldLayout.HighwayPoint mid = CassWorldLayout.EvaluateHighway(pts, 98f);
+                RaycastHit deckHit;
+                bool hitDeck = Physics.Raycast(new Vector3(mid.Pos.x, 40f, mid.Pos.y), Vector3.down, out deckHit, 80f, ~0, QueryTriggerInteraction.Ignore);
+                float expectDeckY = ClassGroundY(mapT) + CassWorldLayout.RoadLift + CassWorldLayout.HighwayDeckHeight;
+                Check(hitDeck && deckHit.collider.gameObject.name == "HIGHWAY" && Mathf.Abs(deckHit.point.y - expectDeckY) < 0.12f,
+                    "bridge deck raycast lands on HIGHWAY y=" + (hitDeck ? deckHit.point.y.ToString("0.000") : "none") + " expect=" + expectDeckY.ToString("0.000") +
+                    " col=" + (hitDeck ? deckHit.collider.name : "-"));
+                // Flat start of the highway at the east grid edge.
+                CassWorldLayout.HighwayPoint startPt = CassWorldLayout.EvaluateHighway(pts, 8f);
+                RaycastHit startHit;
+                bool hitStart = Physics.Raycast(new Vector3(startPt.Pos.x, 20f, startPt.Pos.y), Vector3.down, out startHit, 40f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitStart && startHit.collider.gameObject.name == "HIGHWAY" && Mathf.Abs(startHit.point.y - (ClassGroundY(mapT) + CassWorldLayout.RoadLift)) < 0.12f,
+                    "highway entry sits on the road surface y=" + (hitStart ? startHit.point.y.ToString("0.000") : "none") + " col=" + (hitStart ? startHit.collider.name : "-"));
+                // Mid-ramp deck is elevated.
+                CassWorldLayout.HighwayPoint ramp = CassWorldLayout.EvaluateHighway(pts, 50f);
+                RaycastHit rampHit;
+                bool hitRamp = Physics.Raycast(new Vector3(ramp.Pos.x, 30f, ramp.Pos.y), Vector3.down, out rampHit, 60f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitRamp && rampHit.collider.gameObject.name == "HIGHWAY" && rampHit.point.y > ClassGroundY(mapT) + 1.5f,
+                    "highway ramp is elevated at s=50 y=" + (hitRamp ? rampHit.point.y.ToString("0.000") : "none") + " col=" + (hitRamp ? rampHit.collider.name : "-"));
+            }
+
+            // ---- long straight highway: rejoins z=-90/-130, hairpin, viaduct, offroad hills ----
+            Transform tOff = mapT != null ? mapT.Find("OFFROAD") : null;
+            List<CassWorldLayout.HighwayPoint> lpts = CassWorldLayout.SampleLongHighway();
+            float ltotal = lpts[lpts.Count - 1].S;
+            CassWorldLayout.HighwayPoint lStart = CassWorldLayout.EvaluateLongHighway(lpts, 1f);
+            CassWorldLayout.HighwayPoint lEnd = CassWorldLayout.EvaluateLongHighway(lpts, ltotal - 1f);
+            CassWorldLayout.HighwayPoint lMidOut = CassWorldLayout.EvaluateLongHighway(lpts, 300f);
+            CassWorldLayout.HighwayPoint lMidRet = CassWorldLayout.EvaluateLongHighway(lpts, 800f);
+            CassWorldLayout.HighwayPoint lHairpin = CassWorldLayout.EvaluateLongHighway(lpts, ltotal * 0.5f);
+            Check(ltotal > 1000f && ltotal < 1300f,
+                "long straight highway total length=" + ltotal.ToString("0.0") + " m");
+            Check(Mathf.Abs(lStart.Pos.x - CassWorldLayout.GridXMax) < 2f && Mathf.Abs(lStart.Pos.y + 90f) < 0.5f &&
+                  Mathf.Abs(lEnd.Pos.x - CassWorldLayout.GridXMax) < 2f && Mathf.Abs(lEnd.Pos.y + 130f) < 0.5f,
+                "long highway rejoins the grid at (128,-90) and (128,-130) start=" + lStart.Pos.ToString("0.0") + " end=" + lEnd.Pos.ToString("0.0"));
+            Check(Mathf.Abs(lMidOut.Pos.y + 90f) < 0.5f && lMidOut.Pos.x > 400f && lMidOut.Pos.x < 460f &&
+                  Mathf.Abs(lMidRet.Pos.y + 130f) < 0.5f && lMidRet.Pos.x > 430f && lMidRet.Pos.x < 490f &&
+                  lHairpin.Pos.x > 675f && Mathf.Abs(lHairpin.Pos.y + 110f) < 6f,
+                "long highway runs straight out, hairpins at x=" + lHairpin.Pos.x.ToString("0.0") + ", returns straight");
+            if (tHwy != null && tHwy.GetComponent<Renderer>() != null)
+            {
+                Bounds hwB = tHwy.GetComponent<Renderer>().bounds;
+                Check(hwB.max.x > 676f && hwB.min.z < -134f,
+                    "HIGHWAY mesh includes long east spur + return leg maxX=" + hwB.max.x.ToString("0.0") + " minZ=" + hwB.min.z.ToString("0.0"));
+            }
+            Physics.SyncTransforms();
+            float groundTop = ClassGroundY(mapT);
+            float expectLDeckY = groundTop + CassWorldLayout.RoadLift + CassWorldLayout.LongHighwayDeckHeight;
+            CassWorldLayout.HighwayPoint lDeckA = CassWorldLayout.EvaluateLongHighway(lpts, 85f);
+            CassWorldLayout.HighwayPoint lDeckB = CassWorldLayout.EvaluateLongHighway(lpts, ltotal - 85f);
+            RaycastHit lDeckHitA, lDeckHitB;
+            bool hitLDeckA = Physics.Raycast(new Vector3(lDeckA.Pos.x, 40f, lDeckA.Pos.y), Vector3.down, out lDeckHitA, 80f, ~0, QueryTriggerInteraction.Ignore);
+            bool hitLDeckB = Physics.Raycast(new Vector3(lDeckB.Pos.x, 40f, lDeckB.Pos.y), Vector3.down, out lDeckHitB, 80f, ~0, QueryTriggerInteraction.Ignore);
+            Check(hitLDeckA && lDeckHitA.collider.gameObject.name == "HIGHWAY" && Mathf.Abs(lDeckHitA.point.y - expectLDeckY) < 0.12f &&
+                  hitLDeckB && lDeckHitB.collider.gameObject.name == "HIGHWAY" && Mathf.Abs(lDeckHitB.point.y - expectLDeckY) < 0.12f,
+                "long highway viaduct deck raycasts at x=" + lDeckA.Pos.x.ToString("0.0") + "/" + lDeckB.Pos.x.ToString("0.0") +
+                " y=" + (hitLDeckA ? lDeckHitA.point.y.ToString("0.000") : "none") + "/" + (hitLDeckB ? lDeckHitB.point.y.ToString("0.000") : "none") +
+                " expect=" + expectLDeckY.ToString("0.000"));
+            CassWorldLayout.HighwayPoint lFlat = CassWorldLayout.EvaluateLongHighway(lpts, 950f);
+            RaycastHit lFlatHit;
+            bool hitLFlat = Physics.Raycast(new Vector3(lFlat.Pos.x, 20f, lFlat.Pos.y), Vector3.down, out lFlatHit, 40f, ~0, QueryTriggerInteraction.Ignore);
+            Check(hitLFlat && lFlatHit.collider.gameObject.name == "HIGHWAY" && Mathf.Abs(lFlatHit.point.y - (groundTop + CassWorldLayout.RoadLift)) < 0.12f,
+                "long highway return leg touches down flat at s=950 x=" + lFlat.Pos.x.ToString("0.0") +
+                " y=" + (hitLFlat ? lFlatHit.point.y.ToString("0.000") : "none"));
+            // Offroad mesh + collider.
+            if (tOff != null)
+            {
+                MeshFilter offMf = tOff.GetComponent<MeshFilter>();
+                MeshRenderer offMr = tOff.GetComponent<MeshRenderer>();
+                Bounds offB = offMf != null && offMf.sharedMesh != null ? offMf.sharedMesh.bounds : new Bounds();
+                Check(offMf != null && offMf.sharedMesh != null && offMf.sharedMesh.vertexCount > 5000 && offMf.sharedMesh.triangles.Length / 3 > 10000 &&
+                      tOff.GetComponent<MeshCollider>() != null && tOff.GetComponent<MeshCollider>().sharedMesh == offMf.sharedMesh &&
+                      offMr != null && offMr.sharedMaterial != null && offMr.sharedMaterial.name == "ENV_OFFROAD",
+                    "OFFROAD mesh + ENV_OFFROAD material + MeshCollider verts=" + (offMf != null && offMf.sharedMesh != null ? offMf.sharedMesh.vertexCount : 0));
+                Check(Mathf.Abs(offB.size.x - (CassWorldLayout.OffroadXMax - CassWorldLayout.OffroadXMin)) < 1.5f &&
+                      Mathf.Abs(offB.size.z - (CassWorldLayout.OffroadZMax - CassWorldLayout.OffroadZMin)) < 1.5f &&
+                      offB.max.y > groundTop + 4.5f && offB.min.y >= groundTop - 0.05f,
+                    "OFFROAD spans x=" + offB.min.x.ToString("0") + ".." + offB.max.x.ToString("0") +
+                    " z=" + offB.min.z.ToString("0") + ".." + offB.max.z.ToString("0") + " height=" + offB.min.y.ToString("0.0") + ".." + offB.max.y.ToString("0.0"));
+                float hPeak = CassWorldLayout.OffroadHeightAt(476f, -48f);
+                float hShoulder = CassWorldLayout.OffroadHeightAt(398f, -56f);
+                float hEdge = CassWorldLayout.OffroadHeightAt(CassWorldLayout.OffroadXMin, -12f);
+                Check(hPeak > 4.5f && hShoulder > 4f && Mathf.Abs(hEdge) < 0.01f,
+                    "offroad height field has big peaks and fades to zero at the edge peak=" + hPeak.ToString("0.00") +
+                    " shoulder=" + hShoulder.ToString("0.00") + " edge=" + hEdge.ToString("0.000"));
+                RaycastHit offPeakHit, offShoulderHit, offEdgeHit;
+                bool hitOffPeak = Physics.Raycast(new Vector3(476f, 30f, -48f), Vector3.down, out offPeakHit, 50f, ~0, QueryTriggerInteraction.Ignore);
+                bool hitOffShoulder = Physics.Raycast(new Vector3(398f, 30f, -56f), Vector3.down, out offShoulderHit, 50f, ~0, QueryTriggerInteraction.Ignore);
+                bool hitOffEdge = Physics.Raycast(new Vector3(312f, 30f, -14f), Vector3.down, out offEdgeHit, 50f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitOffPeak && offPeakHit.collider.gameObject.name == "OFFROAD" && offPeakHit.point.y > groundTop + 4.4f &&
+                      hitOffShoulder && offShoulderHit.collider.gameObject.name == "OFFROAD" && offShoulderHit.point.y > groundTop + 3.8f &&
+                      hitOffEdge && offEdgeHit.collider.gameObject.name == "OFFROAD" && offEdgeHit.point.y < groundTop + 0.8f &&
+                      offPeakHit.point.y - offEdgeHit.point.y > 3.5f,
+                    "offroad raycasts hit OFFROAD peakY=" + (hitOffPeak ? offPeakHit.point.y.ToString("0.00") : "none") +
+                    " shoulderY=" + (hitOffShoulder ? offShoulderHit.point.y.ToString("0.00") : "none") +
+                    " edgeY=" + (hitOffEdge ? offEdgeHit.point.y.ToString("0.00") : "none") + " ground=" + groundTop.ToString("0.00"));
+            }
+            else Check(false, "Map has OFFROAD terrain child");
+            Physics.SyncTransforms();
+
+            // spawn sits on the road and has headroom
+            RaycastHit spawnRoad;
+            bool hitSpawnRoad = Physics.Raycast(new Vector3(2.07f, 2f, -3.13f), Vector3.down, out spawnRoad, 6f, ~0, QueryTriggerInteraction.Ignore);
+            Check(hitSpawnRoad && spawnRoad.collider.gameObject.name == "ROADS", "scooter spawn sits on ROADS hit=" + (hitSpawnRoad ? spawnRoad.collider.name : "none") + " y=" + (hitSpawnRoad ? spawnRoad.point.y.ToString("0.000") : "?"));
+            Check(!Physics.CheckCapsule(new Vector3(2.07f, 0.55f, -3.13f), new Vector3(2.07f, 1.60f, -3.13f), 0.30f, ~0, QueryTriggerInteraction.Ignore),
+                "spawn capsule clear of buildings and houses");
+
+            // a building wall blocks a horizontal ray east of the main street
+            RaycastHit wallHit;
+            bool hitWall = Physics.Raycast(new Vector3(2.0f, 1.05f, 2.0f), Vector3.right, out wallHit, 60f, ~0, QueryTriggerInteraction.Ignore);
+            Check(hitWall && wallHit.collider.gameObject.name == "BUILDINGS", "ray east from main street hits BUILDINGS wall=" + (hitWall ? wallHit.collider.name + " at x=" + wallHit.point.x.ToString("0.00") : "none"));
+
+            if (hitWall && wallHit.collider.gameObject.name == "BUILDINGS")
+            {
+                // drive the scooter straight at that wall: it must stop short, not pass through
+                float wallX = wallHit.point.x;
+                Vector3 dirE = Vector3.right;
+                Vector3 startPt = wallHit.point - dirE * 6.5f;
+                RaycastHit startGround;
+                if (Physics.Raycast(new Vector3(startPt.x, 2f, startPt.z), Vector3.down, out startGround, 6f, ~0, QueryTriggerInteraction.Ignore))
+                    startPt.y = startGround.point.y;
+                SetField(sc, "groundPos", startPt - Vector3.up * sc.rideHeight);
+                SetField(sc, "yaw", 90f);
+                SetField(sc, "steerInput", 0f);
+                SetField(sc, "steerVisual", 0f);
+                SetField(sc, "wheelieDeg", 0f);
+                SetField(sc, "wheelieRate", 0f);
+                SetField(sc, "leanRoll", 0f);
+                SetField(sc, "verticalVelocity", 0f);
+                SetField(sc, "grounded", true);
+                SetField(sc, "loopout", false);
+                SetField(sc, "lockout", false);
+                SetField(sc, "wheelieAnnounced", false);
+                SetField(sc, "wheelieLatched", false);
+                SetField(sc, "<SpeedMps>k__BackingField", 0f);
+                sc.transform.position = startPt + Vector3.up * sc.rideHeight;
+                sc.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                Physics.SyncTransforms();
+                Step(8, new KeyboardState());
+                // ToggleMount checks interact distance to the scooter; walk the tester over beside it.
+                pc.transform.position = startPt + new Vector3(0f, 0.15f, 0.9f);
+                Physics.SyncTransforms();
+                if (!pc.IsMounted)
+                {
+                    Invoke(toggleMount, pc);
+                    Step(2, new KeyboardState());
+                }
+                Check(pc.IsMounted, "scooter mounted for wall stop test");
+                Check(Mathf.Abs(sc.GroundHeight - startPt.y) < 0.03f, "scooter rides on the road surface groundY=" + sc.GroundHeight.ToString("0.000") + " roadTop=" + startPt.y.ToString("0.000"));
+                int wallCrashesBefore = sc.CrashCount;
+                float maxX = -999f;
+                for (int i = 0; i < 200; i++)
+                {
+                    Step(1, new KeyboardState(Key.W));
+                    maxX = Mathf.Max(maxX, sc.transform.position.x);
+                }
+                Check(maxX < wallX - 0.35f && maxX > wallX - 2.2f, "scooter stops at the building wall maxX=" + maxX.ToString("0.00") + " wallX=" + wallX.ToString("0.00"));
+                Check(sc.CurrentKmh < 3.5f, "wall contact kills scooter speed kmh=" + sc.CurrentKmh.ToString("0.00"));
+                Check(sc.CrashCount == wallCrashesBefore + 1, "hard wall impact above wallCrashSpeed crashes the rider crashes=" + (sc.CrashCount - wallCrashesBefore));
+            }
+
+            // ---- police: solid cars, 45 km/h trigger, detection range, speed matching ----
+            Check(police != null && police.player != null && police.scooter != null, "PoliceManager wired to player + scooter");
+            Check(Mathf.Approximately(GameSettings.POLICE_CHASE_TRIGGER_KMH, 45f) &&
+                  Mathf.Approximately(GameSettings.POLICE_CAUGHT_WINDOW, 3f) &&
+                  GameSettings.POLICE_CAUGHT_PENALTY == 1000 && GameSettings.POLICE_DETECT_RANGE > 0f,
+                "police rules: chase >45 km/h, detect range " + GameSettings.POLICE_DETECT_RANGE + "m, 3s remount window, $1000 caught penalty");
+            if (police != null)
+            {
+                GameSettings.PoliceMode = PoliceMode.OFF;
+                police.ApplyMode();
+                police.Tick(1f / 60f);
+                Check(police.ActiveUnits == 0 && GameObject.Find("POLICE/POLICE_CAR_0") == null &&
+                      Object.FindObjectsByType<PoliceController>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Length == 0,
+                    "police OFF spawns zero cars (none wander the map) units=" + police.ActiveUnits);
+
+                float roadY = police.GroundY;
+                Vector3 ridePos = new Vector3(2f, roadY, -10f);
+                ResetScooterForPolice(ridePos, 90f, 0f);
+
+                // Fleet + solid collision bodies.
+                GameSettings.PoliceMode = PoliceMode.EASY;
+                police.ApplyMode();
+                Check(police.ActiveUnits == 4, "police EASY fleet spawned units=" + police.ActiveUnits);
+                Check(Mathf.Approximately(police.detectRange, GameSettings.POLICE_DETECT_RANGE) && Mathf.Approximately(police.caughtPenalty, 1000f),
+                    "PoliceManager carries detectRange=" + police.detectRange + " caughtPenalty=" + police.caughtPenalty);
+                PoliceController car0 = police.Units.Count > 0 ? police.Units[0] : null;
+                BoxCollider carBox = car0 != null ? car0.GetComponent<BoxCollider>() : null;
+                Check(carBox != null && carBox.enabled && carBox.size.x > 2.0f && carBox.size.z > 4.4f && car0.gameObject.layer == 0,
+                    "police cars have solid BoxCollider hitboxes size=" + (carBox != null ? carBox.size.ToString("0.00") : "none"));
+                RaycastHit carHit;
+                bool carSolid = false;
+                if (car0 != null)
+                {
+                    Vector3 rayFrom = car0.transform.TransformPoint(new Vector3(3f, 0.86f, 0f));
+                    carSolid = Physics.Raycast(rayFrom, -car0.transform.right, out carHit, 5f, 1, QueryTriggerInteraction.Ignore) &&
+                               carHit.collider.transform == car0.transform;
+                }
+                Check(carSolid, "police car collider blocks a physics ray (solid in the world)");
+
+                // 45 km/h gate: parked / slow rider inside range is ignored, >45 km/h starts the chase.
+                ResetScooterForPolice(ridePos, 90f, 0f);
+                for (int i = 0; i < 20; i++) police.Tick(1f / 60f);
+                Check(!police.AnyChasing && !police.Detected && police.NearestUnitDistance < police.detectRange,
+                    "police ignore a parked rider inside range nearest=" + police.NearestUnitDistance.ToString("0.0"));
+                ResetScooterForPolice(ridePos, 90f, 44.9f / 3.6f);
+                for (int i = 0; i < 20; i++) police.Tick(1f / 60f);
+                Check(!police.AnyChasing && !police.Detected, "police ignore a rider at 44.9 km/h (under the 45 km/h trigger)");
+                ResetScooterForPolice(ridePos, 90f, 46f / 3.6f);
+                police.Tick(1f / 60f);
+                Check(police.Detected && police.AnyChasing, "police start chasing just over 45 km/h nearest=" + police.NearestUnitDistance.ToString("0.0"));
+
+                // Detection range: the same 60 km/h rider is ignored at 60 m and chased at 40 m.
+                GameSettings.PoliceMode = PoliceMode.EASY;
+                police.ApplyMode();
+                Vector3 farPos = new Vector3(42f - 60f, roadY, -10f);   // 60 m west of unit 0's spawn
+                ResetScooterForPolice(farPos, 90f, 60f / 3.6f);
+                for (int i = 0; i < 12; i++) police.Tick(1f / 60f);
+                Check(police.NearestUnitDistance > police.detectRange && !police.Detected && !police.AnyChasing,
+                    "police ignore a 60 km/h rider outside detection range nearest=" + police.NearestUnitDistance.ToString("0.0") + " range=" + police.detectRange);
+                ResetScooterForPolice(ridePos, 90f, 60f / 3.6f);
+                police.Tick(1f / 60f);
+                Check(police.Detected && police.AnyChasing && police.NearestUnitDistance <= police.detectRange,
+                    "same 60 km/h rider detected inside range nearest=" + police.NearestUnitDistance.ToString("0.0"));
+
+                // Speed matching: chase pace follows the rider's live speed (capped by mode).
+                GameSettings.PoliceMode = PoliceMode.MEDIUM;
+                police.ApplyMode();
+                ResetScooterForPolice(ridePos, 90f, 60f / 3.6f);
+                police.Tick(1f / 60f);
+                Check(police.Detected && police.AnyChasing && Mathf.Abs(police.PaceKmh - 64f) < 0.05f,
+                    "speed match: rider 60 km/h -> chase pace 64 km/h got " + police.PaceKmh.ToString("0.0"));
+                float target60 = police.Units.Count > 0 && police.Units[0] != null ? police.Units[0].TargetKmh : -1f;
+                Check(Mathf.Abs(target60 - 64f) < 0.1f, "chasing car target speed matches the rider got " + target60.ToString("0.0"));
+                for (int i = 0; i < 100; i++) police.Tick(1f / 60f);
+                Check(police.MaxActiveSpeedKmh > 55f && police.MaxActiveSpeedKmh <= 64.5f,
+                    "police speed up to the rider's pace max=" + police.MaxActiveSpeedKmh.ToString("0.0"));
+                SetField(sc, "<SpeedMps>k__BackingField", 30f / 3.6f);
+                police.Tick(1f / 60f);
+                Check(Mathf.Abs(police.PaceKmh - 34f) < 0.05f, "speed match: rider slows to 30 km/h -> chase pace 34 km/h got " + police.PaceKmh.ToString("0.0"));
+                for (int i = 0; i < 75; i++) police.Tick(1f / 60f);
+                Check(police.MaxActiveSpeedKmh <= 34.6f && police.MaxActiveSpeedKmh >= 32f,
+                    "police slow down when the rider slows max=" + police.MaxActiveSpeedKmh.ToString("0.0"));
+                GameSettings.PoliceMode = PoliceMode.MEDIUM;
+                police.ApplyMode();
+                ResetScooterForPolice(ridePos, 90f, 80f / 3.6f);
+                police.Tick(1f / 60f);
+                Check(Mathf.Abs(police.PaceKmh - 80f) < 0.05f, "speed match: rider 80 km/h -> pace capped at 80 km/h got " + police.PaceKmh.ToString("0.0"));
+                for (int i = 0; i < 125; i++) police.Tick(1f / 60f);
+                Check(police.MaxActiveSpeedKmh > 76f && police.MaxActiveSpeedKmh <= 80.6f,
+                    "police speed up with the rider to the mode cap max=" + police.MaxActiveSpeedKmh.ToString("0.0"));
+
+                RunPoliceChase(PoliceMode.EASY, GameSettings.POLICE_EASY_KMH);
+                RunPoliceChase(PoliceMode.MEDIUM, GameSettings.POLICE_MEDIUM_KMH);
+
+                // HARD: unit 0 runs the intercept - aims at a road point ahead of the rider's velocity
+                // and parks broadside across the lane when it gets there.
+                GameSettings.PoliceMode = PoliceMode.HARD;
+                police.ApplyMode();
+                ResetScooterForPolice(ridePos, 90f, 126f / 3.6f);   // above the 120 cap: pace clamps to 120
+                bool hardChase = false, cutoff = false, held = false;
+                float maxHard = 0f, maxPace = 0f;
+                for (int i = 0; i < 360; i++)
+                {
+                    police.Tick(1f / 60f);
+                    maxHard = Mathf.Max(maxHard, police.MaxActiveSpeedKmh);
+                    maxPace = Mathf.Max(maxPace, police.PaceKmh);
+                    hardChase |= police.AnyChasing;
+                    cutoff |= police.HardCutoffActive;
+                    if (police.Units.Count > 0 && police.Units[0] != null && police.Units[0].Holding) held = true;
+                }
+                Check(hardChase && maxHard > 110f && maxHard <= GameSettings.POLICE_HARD_KMH + 0.6f && Mathf.Abs(maxPace - 120f) < 0.1f,
+                    "police HARD chases at the 120 km/h cap max=" + maxHard.ToString("0.0") + " pace=" + maxPace.ToString("0.0"));
+                Check(cutoff && held, "police HARD interceptor aims ahead of the rider + parks broadside cutoff=" + cutoff + " held=" + held);
+                Check(police.Units.Count > 0 && police.Units[0] != null && police.Units[0].role == PoliceRole.Intercept,
+                    "police HARD unit 0 is the interceptor role=" + (police.Units.Count > 0 && police.Units[0] != null ? police.Units[0].role.ToString() : "none"));
+
+                // ---- car touch -> crash -> 3s get-back-on window -> caught -$1,000 ----
+                GameSettings.PoliceMode = PoliceMode.EASY;
+                police.ApplyMode();
+                ResetScooterForPolice(ridePos, 90f, 0f);
+                eco.ResetProgress();
+                SetField(eco, "<Cash>k__BackingField", 1500);
+                Check(eco.Cash == 1500, "caught penalty test starts with $1500");
+                PoliceController bus = police.Units.Count > 0 ? police.Units[0] : null;
+                int touchBefore = police.TouchCrashCount;
+                int scCrashesBefore = sc.CrashCount;
+                int caughtBefore = police.CaughtCount;
+                Vector3 riderW = pc.transform.position;
+                if (bus != null)
+                {
+                    bus.yaw = 90f; bus.role = PoliceRole.Patrol; bus.holdTimer = 0f;
+                    bus.currentNode = CassWorldLayout.NodeId(4, 4);
+                    bus.prevNode = bus.currentNode;
+                    bus.nextNode = CassWorldLayout.NodeId(5, 4);
+                    bus.transform.position = new Vector3(riderW.x - 12f, roadY, riderW.z);
+                    bus.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                    bus.targetPoint = new Vector3(42f, roadY, riderW.z);
+                    bus.speed = police.patrolKmh / 3.6f;
+                    bus.targetSpeed = police.patrolKmh / 3.6f;
+                }
+                Physics.SyncTransforms();
+                int touchFrame = -1;
+                for (int i = 0; i < 150; i++)
+                {
+                    police.Tick(1f / 60f);
+                    if (sc.IsCrashed) { touchFrame = i; break; }
+                }
+                Check(touchFrame >= 0 && sc.IsCrashed && police.TouchCrashCount == touchBefore + 1 && sc.CrashCount == scCrashesBefore + 1,
+                    "police car driving into the rider crashes them frame=" + touchFrame + " touchCrashes=" + (police.TouchCrashCount - touchBefore));
+                Check(police.CaughtWindowActive && Mathf.Abs(police.CaughtTimer - police.caughtWindow) < 0.05f,
+                    "touch crash opens the 3s get-back-on window timer=" + police.CaughtTimer.ToString("0.00"));
+                int caughtFrame = -1;
+                for (int i = 1; i <= 240; i++)
+                {
+                    police.Tick(1f / 60f);
+                    if (police.CaughtCount > caughtBefore) { caughtFrame = i; break; }
+                }
+                Check(police.CaughtCount == caughtBefore + 1 && caughtFrame >= 178 && caughtFrame <= 183,
+                    "no remount in time -> caught 3.0s after the crash frames=" + caughtFrame + " (" + (caughtFrame / 60f).ToString("0.00") + "s)");
+                Check(eco.Cash == 500, "caught penalty loses $1,000 (1500 -> 500) cash=" + eco.Cash);
+                Check(!sc.IsCrashed && !police.CaughtWindowActive && police.CaughtTimer <= 0f && !police.AnyChasing,
+                    "caught ends the crash + chase, window closes timer=" + police.CaughtTimer.ToString("0.00"));
+                RunOnce(hudUpdate, hud);
+                Check(hud.popupText.text.Contains("CAUGHT") && hud.popupText.text.Contains("1000"),
+                    "HUD popup shows the caught penalty '" + hud.popupText.text + "'");
+
+                // ---- remount with W inside the window: no penalty ----
+                GameSettings.PoliceMode = PoliceMode.EASY;
+                police.ApplyMode();
+                ResetScooterForPolice(ridePos, 90f, 0f);
+                eco.ResetProgress();
+                SetField(eco, "<Cash>k__BackingField", 1500);
+                PoliceController bus2 = police.Units.Count > 0 ? police.Units[0] : null;
+                int touchBefore2 = police.TouchCrashCount;
+                int caughtBefore2 = police.CaughtCount;
+                Vector3 riderW2 = pc.transform.position;
+                if (bus2 != null)
+                {
+                    bus2.yaw = 90f; bus2.role = PoliceRole.Patrol; bus2.holdTimer = 0f;
+                    bus2.currentNode = CassWorldLayout.NodeId(4, 4);
+                    bus2.prevNode = bus2.currentNode;
+                    bus2.nextNode = CassWorldLayout.NodeId(5, 4);
+                    bus2.transform.position = new Vector3(riderW2.x - 12f, roadY, riderW2.z);
+                    bus2.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                    bus2.targetPoint = new Vector3(42f, roadY, riderW2.z);
+                    bus2.speed = police.patrolKmh / 3.6f;
+                    bus2.targetSpeed = police.patrolKmh / 3.6f;
+                }
+                Physics.SyncTransforms();
+                bool crashed2 = false;
+                for (int i = 0; i < 150; i++)
+                {
+                    police.Tick(1f / 60f);
+                    if (sc.IsCrashed) { crashed2 = true; break; }
+                }
+                Check(crashed2 && police.CaughtWindowActive, "second car hit crashes the rider and opens the remount window");
+                int cashAtCrash2 = eco.Cash;
+                // One W tap latches the remount; the rider gets back on once the slide ends.
+                Step(1, new KeyboardState(Key.W));
+                int backOnFrame = -1;
+                for (int i = 0; i < 170; i++)
+                {
+                    Step(1, new KeyboardState());
+                    police.Tick(1f / 60f);
+                    if (!sc.IsCrashed && !sc.IsRecovering) { backOnFrame = i; break; }
+                }
+                Check(backOnFrame >= 0 && backOnFrame < 180, "W gets the rider back on within the 3s window frames=" + backOnFrame);
+                Check(police.CaughtCount == caughtBefore2 && eco.Cash == cashAtCrash2 && eco.Cash == 1500,
+                    "getting back on within 3s avoids getting caught ($1500 kept) cash=" + eco.Cash + " caught=" + police.CaughtCount);
+                Check(!police.CaughtWindowActive && police.TouchCrashCount == touchBefore2 + 1,
+                    "remount clears the caught window with no penalty");
+
+                // Back to OFF: the whole fleet disappears again.
+                GameSettings.PoliceMode = PoliceMode.OFF;
+                police.ApplyMode();
+                Check(police.ActiveUnits == 0 && GameObject.Find("POLICE/POLICE_CAR_0") == null, "police OFF clears the fleet again");
+            }
+
+            // Restore default settings after the run.
+            GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;
+            GameSettings.AccelerationSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.PoliceMode = PoliceMode.EASY;
+
+            Finish();
+        }
+
+        static void ResetScooterForPolice(Vector3 ground, float yawDeg, float speedMps)
+        {
+            SetField(sc, "groundPos", ground);
+            SetField(sc, "yaw", yawDeg);
+            SetField(sc, "steerInput", 0f);
+            SetField(sc, "steerVisual", 0f);
+            SetField(sc, "wheelieDeg", 0f);
+            SetField(sc, "wheelieRate", 0f);
+            SetField(sc, "leanRoll", 0f);
+            SetField(sc, "verticalVelocity", 0f);
+            SetField(sc, "grounded", true);
+            SetField(sc, "loopout", false);
+            SetField(sc, "lockout", false);
+            SetField(sc, "wheelieAnnounced", false);
+            SetField(sc, "wheelieLatched", false);
+            SetField(sc, "crashed", false);
+            SetField(sc, "recovering", false);
+            SetField(sc, "crashTimer", 0f);
+            SetField(sc, "recoverTimer", 0f);
+            SetField(sc, "crashRoll", 0f);
+            SetField(sc, "crashSide", 1);
+            SetField(sc, "policeHold", false);
+            SetField(sc, "remountRequested", false);
+            SetField(sc, "trick1Held", false);
+            SetField(sc, "trick2Held", false);
+            SetField(sc, "feetSwapHeld", false);
+            SetField(sc, "trick4Held", false);
+            SetField(sc, "<SpeedMps>k__BackingField", speedMps);
+            if (rig != null) { rig.Crashed = false; rig.ResetStunts(); }
+            sc.IsMounted = true;
+            if (pc != null && pc.transform.parent == sc.rideAnchor)
+            {
+                pc.transform.localPosition = Vector3.zero;
+                pc.transform.localRotation = Quaternion.identity;
+            }
+            sc.transform.position = ground + Vector3.up * sc.rideHeight;
+            sc.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            Physics.SyncTransforms();
+        }
+
+        static void RunPoliceChase(PoliceMode mode, float cap)
+        {
+            GameSettings.PoliceMode = mode;
+            police.ApplyMode();
+            float roadY = police.GroundY;
+            ResetScooterForPolice(new Vector3(2f, roadY, -10f), 90f, 60f / 3.6f);
+            float expectPace = Mathf.Min(cap, 64f);   // 60 km/h rider + 4 km/h match bonus, capped by mode
+            float maxKmh = 0f;
+            bool chasing = false, detected = false;
+            for (int i = 0; i < 120; i++)
+            {
+                police.Tick(1f / 60f);
+                detected |= police.Detected;
+                chasing |= police.AnyChasing;
+                maxKmh = Mathf.Max(maxKmh, police.MaxActiveSpeedKmh);
+            }
+            Check(police.ActiveUnits == 4, "police " + mode + " fleet spawned units=" + police.ActiveUnits);
+            Check(detected && chasing, "police " + mode + " chase a 60 km/h rider inside range");
+            Check(Mathf.Abs(police.PaceKmh - expectPace) < 0.05f,
+                "police " + mode + " pace matches the rider (+4, cap " + cap + ") pace=" + police.PaceKmh.ToString("0.0"));
+            Check(maxKmh <= cap + 0.6f && maxKmh >= expectPace - 8f,
+                "police " + mode + " speed tops out near " + expectPace + " km/h got=" + maxKmh.ToString("0.0"));
+        }
+
+        static float ClassGroundY(Transform mapT)
+        {
+            Transform cube = mapT.Find("Cube");
+            if (cube != null && cube.GetComponent<Collider>() != null) return cube.GetComponent<Collider>().bounds.max.y;
+            return 0.0307f;
+        }
+
+        static Color32 Texel(Texture2D t, Vector2 p)
+        {
+            Color32[] px = t.GetPixels32();
+            int x = Mathf.Clamp(Mathf.RoundToInt(p.x), 0, t.width - 1);
+            int y = Mathf.Clamp(Mathf.RoundToInt(p.y), 0, t.height - 1);
+            return px[y * t.width + x];
+        }
+
+        static void SetEnvActive(bool on)
+        {
+            if (envRoots == null)
+            {
+                List<GameObject> list = new List<GameObject>();
+                GameObject map = GameObject.Find("Map");
+                if (map != null)
+                {
+                    foreach (Transform t in map.transform)
+                        if (t.name == "ROADS" || t.name == "ROAD_MARKINGS" || t.name == "SIDEWALKS" || t.name == "HOUSES" || t.name == "BUILDINGS" ||
+                            t.name == "HIGHWAY" || t.name == "HIGHWAY_MARKINGS" || t.name == "BRIDGE" || t.name == "RIVER" || t.name == "OFFROAD")
+                            list.Add(t.gameObject);
+                }
+                envRoots = list.ToArray();
+            }
+            for (int i = 0; i < envRoots.Length; i++) if (envRoots[i] != null) envRoots[i].SetActive(on);
+            Physics.SyncTransforms();
+        }
+
+        static Key CharToKey(char c)
+        {
+            if (c == ' ') return Key.Space;
+            if (c >= 'A' && c <= 'Z') return (Key)((int)Key.A + (c - 'A'));
+            if (c >= 'a' && c <= 'z') return (Key)((int)Key.A + (c - 'a'));
+            if (c >= '1' && c <= '9') return (Key)((int)Key.Digit1 + (c - '1'));
+            if (c == '0') return Key.Digit0;
+            if (c == '-') return Key.Minus;
+            return Key.None;
+        }
+
+        static void TypeInto(CassTextField field, string text)
+        {
+            foreach (char c in text)
+            {
+                Key k = CharToKey(c);
+                if (k == Key.None) continue;
+                InputSystem.QueueStateEvent(kb, new KeyboardState(k));
+                InputSystem.Update();
+                Invoke(textUpdate, field);
+                InputSystem.QueueStateEvent(kb, new KeyboardState());
+                InputSystem.Update();
+                Invoke(textUpdate, field);
+            }
+        }
+
+        static void PressKeyOn(CassTextField field, Key key)
+        {
+            InputSystem.QueueStateEvent(kb, new KeyboardState(key));
+            InputSystem.Update();
+            Invoke(textUpdate, field);
+            InputSystem.QueueStateEvent(kb, new KeyboardState());
+            InputSystem.Update();
+            Invoke(textUpdate, field);
+        }
+
+        static void RunOnce(MethodInfo mi, object target) { Invoke(mi, target); }
+
+        static void Finish()
+        {
+            if (!EditorApplication.isPlaying)
+            {
+                EditorApplication.update -= Tick;
+                Debug.Log("[SMOKE] DONE failures=" + failures);
+                EditorApplication.Exit(failures == 0 ? 0 : 1);
+                return;
+            }
+            GameSettings.Theme = TimeTheme.DAY;
+            EditorApplication.ExitPlaymode();
+            stage = 99;
+            stageTime = (float)EditorApplication.timeSinceStartup;
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
