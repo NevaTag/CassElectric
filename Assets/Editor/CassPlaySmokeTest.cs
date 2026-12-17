@@ -555,15 +555,29 @@ namespace CassPrototype.EditorTools
             Check(sc.CrashCount == crashesBeforeLoop + 1, "loop-over increments CrashCount " + crashesBeforeLoop + " -> " + sc.CrashCount);
             Check(sc.IsCrashed && rig.Crashed, "crash state drives the rider down and locks controls");
             float crashKmhStart = sc.CurrentKmh;
-            Step(20, new KeyboardState(Key.W));
+            float crashRollPeak = 0f;
+            float crashLateralPeak = 0f;
+            for (int i = 0; i < 20; i++)
+            {
+                Step(1, new KeyboardState(Key.W));
+                crashRollPeak = Mathf.Max(crashRollPeak, Mathf.Abs(sc.CrashRoll));
+                crashLateralPeak = Mathf.Max(crashLateralPeak, Mathf.Abs(sc.CrashLateralSpeed));
+            }
             Check(sc.IsCrashed && sc.CurrentKmh < crashKmhStart,
                 "throttle ignored during crash slide, speed bleeds " + crashKmhStart.ToString("0.0") + " -> " + sc.CurrentKmh.ToString("0.0"));
+            Check(crashRollPeak > sc.crashRollDeg + 2f,
+                "crash roll kicks past the rest angle before settling peak=" + crashRollPeak.ToString("0.0") + " rest=" + sc.crashRollDeg.ToString("0.0"));
+            Check(crashLateralPeak > 0.4f, "crash impact skids the scooter sideways lateral=" + crashLateralPeak.ToString("0.00") + "m/s");
             Check(!rig.StanceActive && !rig.HandAOnBars && !rig.HandBOnBars, "crashed rider drops stance and hangs arms");
             float crashRollNow = Mathf.Abs(Mathf.DeltaAngle(0f, rig.modelRoot.localRotation.eulerAngles.z));
             Check(crashRollNow > 25f, "crashed rider model slumps sideways roll=" + crashRollNow.ToString("0.0"));
             Check(eco.Cash == cashAtCrash, "no cash paid while crashed cash=" + cashAtCrash + " -> " + eco.Cash);
             int recoverFrames = 0;
-            while ((sc.IsCrashed || sc.IsRecovering) && recoverFrames++ < 600) Step(1, new KeyboardState());
+            while ((sc.IsCrashed || sc.IsRecovering) && recoverFrames++ < 600)
+            {
+                Step(1, new KeyboardState());
+                crashRollPeak = Mathf.Max(crashRollPeak, Mathf.Abs(sc.CrashRoll));
+            }
             Check(!sc.IsCrashed && !sc.IsRecovering, "crash recovers after slide + upright blend frames=" + recoverFrames);
             Check(Mathf.Abs(sc.CrashRoll) < 0.01f && sc.WheelieAngle < 0.5f,
                 "bike upright after recovery roll=" + sc.CrashRoll.ToString("0.00") + " theta=" + sc.WheelieAngle.ToString("0.00"));
@@ -710,6 +724,14 @@ namespace CassPrototype.EditorTools
             SetField(sc, "recoverTimer", 0f);
             SetField(sc, "crashRoll", 0f);
             SetField(sc, "crashSide", 1);
+            SetField(sc, "crashRollVel", 0f);
+            SetField(sc, "crashPitch", 0f);
+            SetField(sc, "crashPitchVel", 0f);
+            SetField(sc, "crashLateral", 0f);
+            SetField(sc, "crashBounce", 0f);
+            SetField(sc, "crashBounceVel", 0f);
+            SetField(sc, "crashYawRate", 0f);
+            SetField(sc, "crashImpact", 0f);
             SetField(sc, "trick1Held", false);
             SetField(sc, "trick2Held", false);
             SetField(sc, "feetSwapHeld", false);
@@ -720,7 +742,17 @@ namespace CassPrototype.EditorTools
             sc.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
             Physics.SyncTransforms();
             Step(10, new KeyboardState());
+            // Dismount at speed: the scooter must park dead and stay put, not coast off.
+            SetField(sc, "<SpeedMps>k__BackingField", 9f);
+            Step(1, new KeyboardState(Key.W));
+            float rollBeforePark = sc.SpeedMps;
             Invoke(toggleMount, pc);
+            Step(1, new KeyboardState());
+            Vector3 parkedAt = sc.transform.position;
+            Step(60, new KeyboardState());
+            float parkedDrift = Vector3.Distance(new Vector3(parkedAt.x, 0f, parkedAt.z), new Vector3(sc.transform.position.x, 0f, sc.transform.position.z));
+            Check(rollBeforePark > 7f && sc.SpeedMps < 0.01f, "dismount stops the scooter dead speed " + rollBeforePark.ToString("0.00") + " -> " + sc.SpeedMps.ToString("0.000"));
+            Check(parkedDrift < 0.05f, "parked scooter stays put after dismount drift=" + parkedDrift.ToString("0.000") + "m over 1s");
             Step(2, new KeyboardState());
             Check(!pc.IsMounted && pc.transform.parent == null, "E dismounts and unparents player");
             Check(pc.GetComponent<CharacterController>().enabled, "CharacterController re-enabled");
@@ -730,11 +762,20 @@ namespace CassPrototype.EditorTools
             Check(!rig.FrontFootOnDeck && !rig.RearFootOnRest && !rig.FrontLegHanging, "dismounted legs return to rest");
 
             // ---- on foot movement after dismount ----
+            Check(pc.walkSpeed >= 5.5f && pc.runSpeed > pc.walkSpeed,
+                "on-foot speeds raised walk=" + pc.walkSpeed.ToString("0.0") + " run=" + pc.runSpeed.ToString("0.0"));
             Step(5, new KeyboardState());
             Vector3 p0 = pc.transform.position;
             Step(45, new KeyboardState(Key.W));
             float moved = Vector3.Distance(new Vector3(p0.x, 0, p0.z), new Vector3(pc.transform.position.x, 0, pc.transform.position.z));
-            Check(moved > 0.8f, "W walks on foot moved=" + moved.ToString("0.00") + "m");
+            Check(moved > 3.0f, "W walks on foot at the faster pace moved=" + moved.ToString("0.00") + "m in 0.75s");
+            Vector3 r0 = pc.transform.position;
+            Step(30, new KeyboardState(Key.W, Key.LeftShift));
+            float ran = Vector3.Distance(new Vector3(r0.x, 0, r0.z), new Vector3(pc.transform.position.x, 0, pc.transform.position.z));
+            Check(ran > moved * 30f / 45f + 0.2f, "Shift runs faster than walking ran=" + ran.ToString("0.00") + "m vs walk=" + (moved * 30f / 45f).ToString("0.00") + "m over 0.5s");
+            // Put the tester back beside the spawn mark (clear of the spawn raycast and the map dots).
+            pc.transform.position = new Vector3(2.07f, p0.y, p0.z - 3.15f);
+            Physics.SyncTransforms();
             Step(2, new KeyboardState());
             // ---- player height setting ----
             GameSettings.PlayerHeight = 1.45f;
@@ -2163,14 +2204,20 @@ namespace CassPrototype.EditorTools
                 Check(Mathf.Abs(sc.GroundHeight - startPt.y) < 0.03f, "scooter rides on the road surface groundY=" + sc.GroundHeight.ToString("0.000") + " roadTop=" + startPt.y.ToString("0.000"));
                 int wallCrashesBefore = sc.CrashCount;
                 float maxX = -999f;
+                float maxBounce = 0f;
+                float maxWallRoll = 0f;
                 for (int i = 0; i < 200; i++)
                 {
                     Step(1, new KeyboardState(Key.W));
                     maxX = Mathf.Max(maxX, sc.transform.position.x);
+                    maxBounce = Mathf.Max(maxBounce, sc.CrashBounce);
+                    maxWallRoll = Mathf.Max(maxWallRoll, Mathf.Abs(sc.CrashRoll));
                 }
                 Check(maxX < wallX - 0.35f && maxX > wallX - 2.2f, "scooter stops at the building wall maxX=" + maxX.ToString("0.00") + " wallX=" + wallX.ToString("0.00"));
                 Check(sc.CurrentKmh < 3.5f, "wall contact kills scooter speed kmh=" + sc.CurrentKmh.ToString("0.00"));
                 Check(sc.CrashCount == wallCrashesBefore + 1, "hard wall impact above wallCrashSpeed crashes the rider crashes=" + (sc.CrashCount - wallCrashesBefore));
+                Check(maxBounce > 0.05f, "hard wall crash hops the scooter off the ground peak=" + maxBounce.ToString("0.000") + "m");
+                Check(maxWallRoll > sc.crashRollDeg + 2f, "wall crash rolls past the rest angle peak=" + maxWallRoll.ToString("0.0"));
             }
 
             // ---- hills / offroad: sloped terrain is ground, not a wall ----
@@ -2450,6 +2497,15 @@ namespace CassPrototype.EditorTools
             SetField(sc, "recoverTimer", 0f);
             SetField(sc, "crashRoll", 0f);
             SetField(sc, "crashSide", 1);
+            SetField(sc, "crashRollVel", 0f);
+            SetField(sc, "crashPitch", 0f);
+            SetField(sc, "crashPitchVel", 0f);
+            SetField(sc, "crashLateral", 0f);
+            SetField(sc, "crashBounce", 0f);
+            SetField(sc, "crashBounceVel", 0f);
+            SetField(sc, "crashYawRate", 0f);
+            SetField(sc, "crashImpact", 0f);
+            SetField(sc, "wasMounted", true);
             SetField(sc, "policeHold", false);
             SetField(sc, "remountRequested", false);
             SetField(sc, "trick1Held", false);

@@ -632,7 +632,9 @@ namespace CassPrototype
             if (!OnlineEnabled) return;
             if (PhotonNetwork.InRoom) return;
             ClientState state = PhotonNetwork.NetworkClientState;
-            if (state != ClientState.Disconnected)
+            // A fresh PhotonNetwork starts in PeerCreated (not Disconnected) until
+            // the first ConnectUsingSettings call; both states are connectable.
+            if (state != ClientState.Disconnected && state != ClientState.PeerCreated)
             {
                 connecting = state != ClientState.ConnectedToMasterServer && state != ClientState.JoinedLobby;
                 return;
@@ -986,6 +988,7 @@ namespace CassPrototype
         public void OnConnectedToMaster()
         {
             connecting = false;
+            Debug.Log("[CASS] Photon connected to master.");
             if (!PhotonNetwork.InRoom) SetStatus("ONLINE - CHOOSE A ROOM");
             ExecutePending();
         }
@@ -995,6 +998,7 @@ namespace CassPrototype
             connecting = false;
             pendingRoom = null;
             pendingRandom = false;
+            Debug.LogWarning("[CASS] Photon disconnected: " + cause);
             SetStatus("DISCONNECTED (" + cause + ")");
         }
 
@@ -1021,6 +1025,7 @@ namespace CassPrototype
             positionSendTimer = 0f;
             pruneTimer = 0f;
             string code = RoomCode;
+            Debug.Log("[CASS] Photon joined room " + code + ".");
             SetStatus("IN ROOM " + code);
             AddSystemLine("JOINED ROOM " + code);
         }

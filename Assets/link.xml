@@ -1,0 +1,18 @@
+<linker>
+  <!-- Photon: keep the whole networking stack. IL2CPP managed stripping was
+       cutting interface methods (IPhotonPeerListener.DebugReturn) and the
+       PhotonNetwork static initializer threw MethodAccessException at boot. -->
+  <assembly fullname="Photon3Unity3d" preserve="all"/>
+  <assembly fullname="PhotonRealtime" preserve="all"/>
+  <assembly fullname="PhotonUnityNetworking" preserve="all"/>
+  <assembly fullname="PhotonVoice" preserve="all"/>
+  <assembly fullname="PhotonVoice.API" preserve="all"/>
+  <assembly fullname="PhotonVoice.PUN" preserve="all"/>
+  <!-- PlayFab: REST client + JSON model types. -->
+  <assembly fullname="PlayFab" preserve="all"/>
+  <!-- Engine physics: CapsuleCollider was stripped by Strip Engine Code, so
+       GameObject.CreatePrimitive(Capsule) (police car parts) failed at runtime. -->
+  <assembly fullname="UnityEngine.PhysicsModule" preserve="all"/>
+  <!-- Game scripts: runtime reflection and CreatePrimitive primitives. -->
+  <assembly fullname="Assembly-CSharp" preserve="all"/>
+</linker>

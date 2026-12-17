@@ -33128,8 +33128,8 @@ MonoBehaviour:
   rig: {fileID: 1505404162}
   scooter: {fileID: 793443575}
   rideAnchor: {fileID: 206434790}
-  walkSpeed: 4.2
-  runSpeed: 6.4
+  walkSpeed: 6
+  runSpeed: 8.6
   mouseSensitivity: 0.16
   interactDistance: 3.2
   gravity: 22

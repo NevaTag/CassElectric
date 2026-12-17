@@ -17,8 +17,8 @@ namespace CassPrototype
         public Transform rideAnchor;
 
         [Header("WALK")]
-        public float walkSpeed = 4.2f;
-        public float runSpeed = 6.4f;
+        public float walkSpeed = 6.0f;
+        public float runSpeed = 8.6f;
         public float mouseSensitivity = 0.16f;
         public float interactDistance = 3.2f;
         public float gravity = 22f;

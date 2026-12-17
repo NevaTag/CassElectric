@@ -29,7 +29,8 @@ The official WebGL build output goes in `WEB/` (ignored — deployed separately 
 
 ## Features
 
-- **Riding + tricks** — speed/accel/brake sliders, wheelie multiplier (caps 2.0x / 2.2x / 2.5x), loop crash at 112°, hard wall crash at 6 m/s.
+- **Riding + tricks** — speed/accel/brake sliders, wheelie multiplier (caps 2.0x / 2.2x / 2.5x), loop crash at 112°, hard wall crash at 6 m/s. Crashes carry impact energy: the bike rolls past its rest angle on an underdamped spring, skids sideways off the impact line, spins with speed and hops off the ground on hard wall hits before settling and recovering.
+- **On foot** — walk 6.0 m/s, `Shift` run 8.6 m/s; dismounting kills forward speed the same frame, so the scooter parks dead where you leave it instead of coasting away.
 - **Cash loop** — payout scales linearly $0.50/s at 10 km/h to $3.00/s at 100 km/h × live trick multiplier. Crashes cut the multiplier.
 - **Police** — Off / Easy / Medium / Hard. Detect at 50 m, chase above 45 km/h, 3 s to remount or −$1,000.
 - **Map** — full road network with widened roads, long straight highway + viaduct + hairpin, bumpy offroad hills, and a live minimap.
@@ -48,7 +49,12 @@ Configured IDs live in `CassNetwork` constants and are mirrored into the shared 
 - **PlayFab Title ID:** `7900B` (`Assets/PlayFabSDK/Shared/Public/Resources/PlayFabSharedSettings.asset`)
 - **Photon Realtime / Voice App ID:** `f4123351-594f-4b52-92e4-722a1b789ff0` (`Assets/Photon/PhotonUnityNetworking/Resources/PhotonServerSettings.asset`)
 
-PlayFab player creation from the client (`LoginWithCustomID` with `CreateAccount=true`) is rejected with `PlayerCreationDisabled` (22000) while the title has anonymous account creation disabled. To let new players log in from the game, open PlayFab Game Manager → title `7900B` → **Settings → API Features** and allow new player accounts via anonymous login APIs (PlayFab disables this by default on new titles). Alternatively create players server-side with the title secret key and have the client log in with `CreateAccount=false`. Until that setting is enabled, the game logs `PLAYFAB LOGIN BLOCKED` with the same hint in chat and in the ROOM panel status, and Photon rooms still work independently.
+Both services are live-verified against the configured IDs (PlayFab REST `POST https://7900B.playfabapi.com/Client/LoginWithCustomID` returns `200` / `NewlyCreated: true`; PlayFab login inside the WebGL build succeeds; WebGL Photon reaches the name server then `ONLINE - CHOOSE A ROOM` on the master server). Three things that used to break them:
+
+- **WebSocket bridge** — Photon's WebGL client needs `SocketWebTcp` from `Assets/Photon/PhotonLibs/WebSocket` (`SocketWebTcp.cs`, `WebSocket.cs`, `WebSocket.jslib`). Without it `ConfigUnitySockets` found no socket type and the `PhotonNetwork` static initializer threw `MethodAccessException`; the browser WebSocket wrapper now lives in the repo.
+- **Stripping** — WebGL builds must keep `Assets/link.xml` (preserves the Photon, PlayFab and `UnityEngine.PhysicsModule` assemblies) and set managed stripping to `Disabled` plus `stripEngineCode = false`; otherwise `PhotonNetwork`'s static initializer throws `MethodAccessException` at boot and `CapsuleCollider` is missing from `CreatePrimitive`.
+- **Initial Photon state** — a fresh `PhotonNetwork` reports `ClientState.PeerCreated` (not `Disconnected`), so `CassNetwork.ConnectPhoton` treats both as connectable; previously it returned early and never opened the socket.
+- **Local proxy** — PlayFab rejects any title with `1131 InvalidAPIEndpoint` when an `HTTP_PROXY` is set to a non-PlayFab endpoint; bypass the proxy (`curl --noproxy "*"`, browser direct connection) and logins succeed.
 
 ## Project layout
 

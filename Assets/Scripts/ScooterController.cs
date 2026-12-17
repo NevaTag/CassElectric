@@ -65,7 +65,22 @@ namespace CassPrototype
         public float crashFriction = 14f;           // m/s^2 slide decay while down
         public float crashYawSpin = 34f;            // deg/s yaw drift during the slide
         public float crashRollDeg = 68f;            // lean onto the side while down
+        public float crashRollSpring = 130f;        // roll spring pull to the down angle (1/s^2)
+        public float crashRollDamp = 13f;           // roll spring damping (1/s); underdamped -> bounce past 68 deg
+        public float crashPitchDeg = 9f;            // nose-down pitch while down
+        public float crashPitchSpring = 90f;        // pitch spring (1/s^2)
+        public float crashPitchDamp = 12f;          // pitch damping (1/s)
+        public float crashLateralSlide = 0.45f;     // fraction of impact speed that skids sideways
+        public float crashLateralFriction = 18f;    // m/s^2 sideways skid decay
+        public float wallCrashBounce = 0.18f;       // fraction of wall impact reflected back off the wall
+        public float crashBounceMinSpeed = 5.5f;    // m/s wall impact needed for the hop
+        public float crashBounceScale = 2.0f;       // hop m/s per m/s of impact above the minimum
+        public float crashBounceGravity = 22f;      // m/s^2 pulling the hop back down
+        public float crashSpinMax = 120f;           // deg/s peak yaw spin on a hard hit
         public float wallCrashSpeed = 6f;           // m/s impact needed for a wall crash
+
+        [Header("DISMOUNT")]
+        public float dismountStopDecel = 80f;       // m/s^2: a parked scooter stops dead and stays put
 
         [Header("GROUND")]
         public float groundFollowSpeed = 14f;
@@ -101,6 +116,9 @@ namespace CassPrototype
         public bool RemountRequested => remountRequested;
         public float CrashTimer => crashTimer;
         public float CrashRoll => crashRoll;
+        public float CrashPitch => crashPitch;
+        public float CrashBounce => crashBounce;
+        public float CrashLateralSpeed => crashLateral;
         public int CrashCount => crashCount;
         public bool IsGrounded => grounded;
         public float GroundHeight => groundPos.y;
@@ -123,10 +141,19 @@ namespace CassPrototype
         float crashTimer;
         float recoverTimer;
         float crashRoll;
+        float crashRollVel;
+        float crashPitch;
+        float crashPitchVel;
+        float crashLateral;
+        float crashBounce;
+        float crashBounceVel;
+        float crashYawRate;
+        float crashImpact;
         int crashSide = 1;
         int crashCount;
         bool policeHold;
         bool remountRequested;
+        bool wasMounted;
         bool trick1Held, trick2Held, feetSwapHeld, trick4Held;
         readonly RaycastHit[] wallHits = new RaycastHit[16];
 
@@ -273,9 +300,29 @@ namespace CassPrototype
             {
                 crashTimer = Mathf.Max(0f, crashTimer - dt);
                 speed = Mathf.MoveTowards(speed, 0f, crashFriction * dt);
-                float slide01 = Mathf.Clamp01(Mathf.Abs(speed) / 8f);
-                yaw += crashSide * crashYawSpin * slide01 * dt;
-                crashRoll = Mathf.MoveTowards(crashRoll, crashSide * crashRollDeg, 280f * dt);
+                crashLateral = Mathf.MoveTowards(crashLateral, 0f, crashLateralFriction * dt);
+                float slide01 = Mathf.Clamp01((Mathf.Abs(speed) + Mathf.Abs(crashLateral)) / 8f);
+                yaw += crashYawRate * slide01 * dt;
+                crashYawRate = Mathf.MoveTowards(crashYawRate, 0f, 110f * dt);
+
+                // Roll: underdamped spring kicks the bike onto its side, rolls it
+                // past the rest angle and lets it settle with a short bounce.
+                float rollTarget = crashSide * crashRollDeg;
+                crashRollVel += ((rollTarget - crashRoll) * crashRollSpring - crashRollVel * crashRollDamp) * dt;
+                crashRoll += crashRollVel * dt;
+
+                // Nose drops onto the deck while down and settles with the same spring feel.
+                crashPitchVel += ((crashPitchDeg - crashPitch) * crashPitchSpring - crashPitchVel * crashPitchDamp) * dt;
+                crashPitch += crashPitchVel * dt;
+
+                // Hard wall hits hop the bike once; gravity brings it back down.
+                if (crashBounce > 0f || crashBounceVel > 0f)
+                {
+                    crashBounceVel -= crashBounceGravity * dt;
+                    crashBounce += crashBounceVel * dt;
+                    if (crashBounce <= 0f) { crashBounce = 0f; crashBounceVel = 0f; }
+                }
+
                 // The tail settles on the deck while the bike slides.
                 wheelieDeg = Mathf.MoveTowards(wheelieDeg, wheelieDeg > 15f ? maxWheelieAngle : 0f, 150f * dt);
                 wheelieRate = 0f;
@@ -288,13 +335,21 @@ namespace CassPrototype
             {
                 recoverTimer -= dt;
                 speed = 0f;
+                crashRollVel = 0f;
+                crashPitchVel = 0f;
+                crashBounce = 0f;
+                crashBounceVel = 0f;
+                crashLateral = Mathf.MoveTowards(crashLateral, 0f, 6f * dt);
                 crashRoll = Mathf.MoveTowards(crashRoll, 0f, crashRollDeg * 3f * dt);
+                crashPitch = Mathf.MoveTowards(crashPitch, 0f, crashPitchDeg * 4f * dt);
                 wheelieDeg = Mathf.MoveTowards(wheelieDeg, 0f, 200f * dt);
                 wheelieRate = 0f;
                 if (recoverTimer <= 0f)
                 {
                     recovering = false;
                     crashRoll = 0f;
+                    crashPitch = 0f;
+                    crashLateral = 0f;
                     wheelieDeg = 0f;
                     loopout = false;
                     lockout = false;
@@ -410,6 +465,25 @@ namespace CassPrototype
             }
             else
             {
+                // Rider stepped off: park it. Kill any leftover speed the frame the
+                // mount releases and keep bleeding speed so the scooter sits still
+                // instead of coasting away on its own.
+                if (wasMounted)
+                {
+                    speed = 0f;
+                    SpeedMps = 0f;
+                    verticalVelocity = 0f;
+                    crashRoll = 0f;
+                    crashRollVel = 0f;
+                    crashPitch = 0f;
+                    crashPitchVel = 0f;
+                    crashLateral = 0f;
+                    crashBounce = 0f;
+                    crashBounceVel = 0f;
+                    crashYawRate = 0f;
+                }
+                speed = Mathf.MoveTowards(speed, 0f, dismountStopDecel * dt);
+                SpeedMps = speed;
                 wheelieRate = 0f;
                 wheelieDeg = Mathf.MoveTowards(wheelieDeg, 0f, 240f * dt);
                 loopout = false;
@@ -423,8 +497,13 @@ namespace CassPrototype
                 policeHold = false;
                 remountRequested = false;
                 crashRoll = Mathf.MoveTowards(crashRoll, 0f, 360f * dt);
+                crashPitch = Mathf.MoveTowards(crashPitch, 0f, crashPitchDeg * 6f * dt);
+                crashBounce = 0f;
+                crashBounceVel = 0f;
+                crashLateral = 0f;
                 if (economy != null) economy.TickIdle(dt);
             }
+            wasMounted = IsMounted;
 
             // Multiplier cap always follows the live arm pose: 2.0 default,
             // 2.2 one-hander, 2.5 no-hander. Feet swap never touches it.
@@ -436,9 +515,12 @@ namespace CassPrototype
             leanRoll = Mathf.Lerp(leanRoll, leanTarget, 1f - Mathf.Exp(-8f * dt));
 
             // ---- GROUND FOLLOW ----
-            Vector3 fwd = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            Quaternion yawNow = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 fwd = yawNow * Vector3.forward;
             float stepDist = speed * dt;
-            Vector3 gp = groundPos + fwd * stepDist;
+            // Sideways skid while crashed: the bike slides out from under the rider
+            // rather than stopping on a rail.
+            Vector3 gp = groundPos + fwd * stepDist + yawNow * Vector3.right * (crashLateral * dt);
 
             // Transform-driven scooter has no rigidbody, so sweep the nose against static walls
             // (buildings, houses) and stop dead instead of ghosting through them. A hard hit
@@ -453,10 +535,17 @@ namespace CassPrototype
                     float allowed = Mathf.Max(0f, wallDistance - obstacleSkin);
                     gp = groundPos + moveDir * Mathf.Min(Mathf.Abs(stepDist), allowed);
                     float impact = Mathf.Abs(speed);
+                    float travelSign = Mathf.Sign(stepDist);
                     speed = 0f;
                     SpeedMps = 0f;
                     if (impact >= wallCrashSpeed && !crashed && !recovering)
-                        StartCrash(loopout);
+                    {
+                        StartCrash(loopout, impact, true);
+                        // Bounce back off the wall: the impact reflects as reverse travel
+                        // that crash friction then bleeds away.
+                        speed = -travelSign * impact * wallCrashBounce;
+                        SpeedMps = speed;
+                    }
                 }
             }
 
@@ -484,9 +573,9 @@ namespace CassPrototype
             groundPos = gp;
 
             // ---- APPLY TRANSFORM (pivot around rear tyre contact) ----
-            Quaternion yawRot = Quaternion.Euler(0f, yaw, 0f);
-            Vector3 rearPivot = groundPos + Vector3.up * rideHeight + yawRot * new Vector3(0f, 0f, -rearAxleOffset);
-            Quaternion rot = Quaternion.Euler(-wheelieDeg, yaw, leanRoll + crashRoll);
+            Quaternion yawRot = yawNow;
+            Vector3 rearPivot = groundPos + Vector3.up * (rideHeight + crashBounce) + yawRot * new Vector3(0f, 0f, -rearAxleOffset);
+            Quaternion rot = Quaternion.Euler(-wheelieDeg + crashPitch, yaw, leanRoll + crashRoll);
             transform.position = rearPivot + rot * new Vector3(0f, 0f, rearAxleOffset);
             transform.rotation = rot;
 
@@ -549,7 +638,7 @@ namespace CassPrototype
             if (crashed) EndCrash();
         }
 
-        void StartCrash(bool fromLoopOver)
+        void StartCrash(bool fromLoopOver, float impactSpeed = -1f, bool wallImpact = false)
         {
             if (crashed) return;
             crashed = true;
@@ -562,6 +651,18 @@ namespace CassPrototype
             crashCount++;
             crashTimer = Mathf.Max(0.1f, crashDuration);
             crashSide = steerInput < -0.1f ? -1 : (steerInput > 0.1f ? 1 : ((crashCount & 1) == 0 ? 1 : -1));
+            crashImpact = impactSpeed >= 0f ? impactSpeed : Mathf.Abs(SpeedMps);
+            // Impact kick: roll snaps over with enough energy to bounce past the
+            // rest angle, the bike skids sideways and a hard enough hit spins it.
+            crashRollVel = crashSide * (150f + crashImpact * 6.5f);
+            crashPitch = 0f;
+            crashPitchVel = 0f;
+            crashLateral = crashSide * crashImpact * crashLateralSlide;
+            crashBounce = 0f;
+            crashBounceVel = wallImpact && crashImpact >= crashBounceMinSpeed
+                ? Mathf.Min(3.2f, (crashImpact - crashBounceMinSpeed) * crashBounceScale)
+                : 0f;
+            crashYawRate = crashSide * Mathf.Min(crashSpinMax, crashYawSpin * (0.6f + crashImpact * 0.12f));
             wheelieRate = 0f;
             wheelieAnnounced = false;
             if (rig != null)
@@ -582,6 +683,11 @@ namespace CassPrototype
             recoverTimer = Mathf.Max(0.05f, recoveryDuration);
             policeHold = false;
             remountRequested = false;
+            crashRollVel = 0f;
+            crashPitchVel = 0f;
+            crashBounce = 0f;
+            crashBounceVel = 0f;
+            crashYawRate = 0f;
             if (rig != null) rig.Crashed = false;
         }
 
