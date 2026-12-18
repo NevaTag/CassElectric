@@ -33,13 +33,13 @@ namespace CassPrototype
 
             if (speedBar != null)
             {
-                float max = Mathf.Max(1f, GameSettings.MaxSpeedKmh);
+                float max = Mathf.Max(1f, GameSettings.EffectiveMaxSpeedKmh);
                 speedBar.fillAmount = Mathf.Clamp01(shown / max);
             }
 
             if (maxSpeedText != null)
             {
-                int max = Mathf.RoundToInt(GameSettings.MaxSpeedKmh);
+                int max = Mathf.RoundToInt(GameSettings.EffectiveMaxSpeedKmh);
                 if (max != lastMax)
                 {
                     lastMax = max;

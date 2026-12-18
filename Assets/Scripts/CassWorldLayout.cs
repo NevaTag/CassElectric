@@ -10,9 +10,15 @@ namespace CassPrototype
     public static class CassWorldLayout
     {
         // ---- road grid (metres, world space) ----
-        // RoadX[4] = 2 and RoadZ[4] = -10 keep the original spawn junction.
-        public static readonly float[] RoadX = { -158f, -118f, -78f, -38f, 2f, 42f, 82f, 122f };
-        public static readonly float[] RoadZ = { -170f, -130f, -90f, -50f, -10f, 30f, 70f, 100f, 140f };
+        // RoadX[5] = 2 and RoadZ[5] = -10 keep the original spawn junction.
+        // The west and south roads (-198 / -210) are the map expansion: one extra
+        // row and column of blocks, so the town grows outward without moving any
+        // existing road, house, landmark or highway merge.
+        public static readonly float[] RoadX = { -198f, -158f, -118f, -78f, -38f, 2f, 42f, 82f, 122f };
+        public static readonly float[] RoadZ = { -210f, -170f, -130f, -90f, -50f, -10f, 30f, 70f, 100f, 140f };
+
+        public const float SpawnJunctionX = 2f;
+        public const float SpawnJunctionZ = -10f;
 
         public const float RoadHalf = 6f;
         public const float SidewalkW = 2f;
@@ -20,15 +26,17 @@ namespace CassPrototype
         public const float Yard = 1.5f;
 
         // Road grid extents (edge of the outer asphalt).
-        public const float GridXMin = -164f;   // RoadX[0] - RoadHalf
+        public const float GridXMin = -204f;   // RoadX[0] - RoadHalf
         public const float GridXMax = 128f;    // RoadX[last] + RoadHalf
-        public const float GridZMin = -176f;   // RoadZ[0] - RoadHalf
+        public const float GridZMin = -216f;   // RoadZ[0] - RoadHalf
         public const float GridZMax = 146f;    // RoadZ[last] + RoadHalf
 
         // Ground slab extents. CassEnvironmentBuilder resizes Map/Cube to these.
-        public const float GroundXMin = -190f;
+        // The west / south slabs also carry the outer house rows that sit 36 m
+        // beyond the first road, so they run a little past the grid edge.
+        public const float GroundXMin = -252f;
         public const float GroundXMax = 720f;
-        public const float GroundZMin = -215f;
+        public const float GroundZMin = -264f;
         public const float GroundZMax = 195f;
         // Outer house rows stay around the original town footprint, not the highway spur.
         public const float OuterRowXMax = 300f;

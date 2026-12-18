@@ -311,7 +311,7 @@ namespace CassPrototype
                 float midX = (p0.Pos.x + p1.Pos.x) * 0.5f;
                 bool bridgeSpan = midX >= CassWorldLayout.LongHighwayBridgeXMin && midX <= CassWorldLayout.LongHighwayBridgeXMax;
                 Color32 edge = bridgeSpan ? BridgeCol : RoadEdgeCol;
-                float pad = bridgeSpan ? 2.1f : 1.25f;
+                float pad = bridgeSpan ? 3.5f : 1.25f;
                 FillRibbonSeg(b, p0, p1, hw0 + pad, hw1 + pad, edge);
             }
             for (int i = 0; i < ln - 1; i++)

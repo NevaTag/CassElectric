@@ -315,6 +315,34 @@ namespace CassPrototype
             return lost;
         }
 
+        // Spends cash on a store part. Returns false (and changes nothing) when the
+        // rider cannot cover the price, so a failed purchase never half-applies.
+        public bool TrySpend(int amount)
+        {
+            int cost = Mathf.Max(0, amount);
+            if (cost == 0) return true;
+            if (Cash < cost) return false;
+            Cash -= cost;
+            pendingCash = 0f;
+            MarkDirty();
+            SaveLocalOnly();
+            PushCloud();
+            Popup?.Invoke("-$" + cost.ToString("N0"), new Color(1f, 0.62f, 0.32f, 1f));
+            Cue?.Invoke(SfxCue.CRASH);
+            return true;
+        }
+
+        public void AddCash(int amount)
+        {
+            int gain = Mathf.Max(0, amount);
+            if (gain == 0) return;
+            Cash += gain;
+            MarkDirty();
+            SaveLocalOnly();
+            PushCloud();
+            Popup?.Invoke("+$" + gain.ToString("N0"), new Color(1f, 0.9f, 0.35f, 1f));
+        }
+
         void Award(float cash, float xp)
         {
             if (cash > 0f)
@@ -468,6 +496,7 @@ namespace CassPrototype
                 cloudDirty = false;
                 CloudAppliedCount++;
                 SaveLocalOnly();
+                if (network != null) network.SyncCash(Cash);
                 Popup?.Invoke("CLOUD PROGRESS LOADED", new Color(0.45f, 0.8f, 1f, 1f));
                 return true;
             }
@@ -486,6 +515,9 @@ namespace CassPrototype
             cloudSaveTimer = 0f;
             CloudPushRequested++;
             bool queued = network.SaveProgress(Cash, Level, Xp);
+            // The CASH virtual-currency balance is kept level with the save as a delta,
+            // so the PlayFab economy shows the same wallet the HUD does.
+            network.SyncCash(Cash);
             if (queued)
             {
                 CloudPushCount++;
@@ -501,6 +533,7 @@ namespace CassPrototype
             if (network == null || !network.IsPlayFabLoggedIn) return;
             CloudPushRequested++;
             if (network.SaveProgress(Cash, Level, Xp)) CloudPushCount++;
+            network.SyncCash(Cash);
         }
 
         public void ResetProgress()

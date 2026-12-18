@@ -19,6 +19,7 @@ namespace CassPrototype
         public const string IdVoice = "voice";
         public const string IdCustomise = "customise";
         public const string IdHideGui = "hidegui";
+        public const string IdStore = "store";
         public const string IdStats = "stats";
         public const string IdSpeedo = "speedo";
         public const string IdMinimap = "minimap";
@@ -26,7 +27,7 @@ namespace CassPrototype
 
         public static readonly string[] AllIds =
         {
-            IdRoom, IdChat, IdVoice, IdCustomise, IdHideGui,
+            IdRoom, IdChat, IdVoice, IdCustomise, IdHideGui, IdStore,
             IdStats, IdSpeedo, IdMinimap, IdHint
         };
 

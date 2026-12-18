@@ -19,7 +19,7 @@ namespace CassPrototype.EditorTools
     //   RIVER             flat water plane between the piers, render only
     // Dimensions come from CassWorldLayout so the minimap and the cops share one layout.
     // Deterministic: fixed seed, same town every run. Rebuild via CassPrototype > Rebuild Map Environment.
-    public static class CassEnvironmentBuilder
+    public static partial class CassEnvironmentBuilder
     {
         const string ScenePath = "Assets/Scenes/SampleScene.unity";
         const string MeshFolder = "Assets/Meshes/Cass/Map";
@@ -80,7 +80,7 @@ namespace CassPrototype.EditorTools
             string[] names =
             {
                 "ROADS", "ROAD_MARKINGS", "SIDEWALKS", "HOUSES", "BUILDINGS",
-                "HIGHWAY", "HIGHWAY_MARKINGS", "BRIDGE", "RIVER", "OFFROAD"
+                "HIGHWAY", "HIGHWAY_MARKINGS", "BRIDGE", "RIVER", "OFFROAD", "PROPS"
             };
             foreach (string n in names)
             {
@@ -135,6 +135,11 @@ namespace CassPrototype.EditorTools
             BuildRiver(river, groundY);
             Mesh offroadMesh = BuildOffroadMesh(groundY, origin);
 
+            // Street furniture + planting: the layer that turns empty roads and
+            // pavements into a town you can recognise from the saddle.
+            MeshData props = new MeshData(PropSubCount, origin);
+            BuildProps(props, groundY);
+
             // ---- materials ----
             Material matAsphalt = MakeMat("ENV_ASPHALT", new Color(0.115f, 0.12f, 0.135f), 0.22f, false, Color.black);
             Material matMarking = MakeMat("ENV_MARKING", new Color(0.86f, 0.84f, 0.72f), 0.15f, false, Color.black);
@@ -151,6 +156,18 @@ namespace CassPrototype.EditorTools
             Material matWater = MakeMat("ENV_WATER", new Color(0.05f, 0.22f, 0.36f), 0.88f, false, Color.black);
             Material matOffroad = MakeMat("ENV_OFFROAD", new Color(0.30f, 0.27f, 0.15f), 0.09f, false, Color.black);
 
+            // Street-furniture materials. Names carry ENV_PROP_ so a user re-tuned one
+            // in the inspector is never overwritten by MakeMat (it returns existing).
+            Material matPropMetal = MakeMat("ENV_PROP_METAL", new Color(0.15f, 0.16f, 0.18f), 0.44f, false, Color.black);
+            Material matPropLamp = MakeMat("ENV_PROP_LAMP", new Color(1f, 0.86f, 0.55f), 0.60f, true, new Color(1f, 0.80f, 0.45f) * 1.35f);
+            Material matPropConcrete = MakeMat("ENV_PROP_CONCRETE", new Color(0.50f, 0.50f, 0.48f), 0.12f, false, Color.black);
+            Material matPropWood = MakeMat("ENV_PROP_WOOD", new Color(0.40f, 0.27f, 0.16f), 0.20f, false, Color.black);
+            Material matPropLeaf = MakeMat("ENV_PROP_LEAF", new Color(0.15f, 0.33f, 0.13f), 0.10f, false, Color.black);
+            Material matPropSign = MakeMat("ENV_PROP_SIGN", new Color(0.80f, 0.20f, 0.14f), 0.34f, false, Color.black);
+            Material matPropCar = MakeMat("ENV_PROP_CAR", new Color(0.60f, 0.64f, 0.68f), 0.62f, false, Color.black);
+            Material matPropGlass = MakeMat("ENV_PROP_GLASS", new Color(0.06f, 0.09f, 0.12f), 0.90f, false, Color.black);
+            Material matPropCar2 = MakeMat("ENV_PROP_CAR_RED", new Color(0.46f, 0.12f, 0.11f), 0.60f, false, Color.black);
+
             Material[] roadMats = { matAsphalt };
             Material[] markMats = { matMarking };
             Material[] sideMats = { matSidewalk };
@@ -165,6 +182,11 @@ namespace CassPrototype.EditorTools
             Material[] bridgeMats = { matBridgeConcrete, matBridgeSteel };
             Material[] riverMats = { matWater };
             Material[] offroadMats = { matOffroad };
+            Material[] propMats =
+            {
+                matPropMetal, matPropLamp, matPropConcrete, matPropWood, matPropLeaf,
+                matPropSign, matPropCar, matPropGlass, matPropCar2
+            };
 
             // ---- bake meshes + scene objects ----
             Mesh roadsMesh = SaveMesh(MeshFolder + "/ROADS.asset", roads.ToMesh("ROADS"));
@@ -177,6 +199,7 @@ namespace CassPrototype.EditorTools
             Mesh bridgeMesh = SaveMesh(MeshFolder + "/BRIDGE.asset", bridge.ToMesh("BRIDGE"));
             Mesh riverMesh = SaveMesh(MeshFolder + "/RIVER.asset", river.ToMesh("RIVER"));
             offroadMesh = SaveMesh(MeshFolder + "/OFFROAD.asset", offroadMesh);
+            Mesh propsMesh = SaveMesh(MeshFolder + "/PROPS.asset", props.ToMesh("PROPS"));
 
             MakeMeshObject(mapT, "ROADS", roadsMesh, roadMats, true);
             MakeMeshObject(mapT, "ROAD_MARKINGS", marksMesh, markMats, false);
@@ -188,6 +211,7 @@ namespace CassPrototype.EditorTools
             MakeMeshObject(mapT, "BRIDGE", bridgeMesh, bridgeMats, true);
             MakeMeshObject(mapT, "RIVER", riverMesh, riverMats, false);
             MakeMeshObject(mapT, "OFFROAD", offroadMesh, offroadMats, true);
+            MakeMeshObject(mapT, "PROPS", propsMesh, propMats, true);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
@@ -208,7 +232,10 @@ namespace CassPrototype.EditorTools
                       " offroad(v=" + offroadMesh.vertexCount + ",t=" + offroadMesh.triangles.Length / 3 + ")" +
                       " roadBounds=" + roadsMesh.bounds.size.ToString("0") + " houseBounds=" + houseMesh.bounds.size.ToString("0") +
                       " bldBounds=" + bldMesh.bounds.size.ToString("0") + " hwyBounds=" + hwyMesh.bounds.size.ToString("0") +
-                      " bridgeBounds=" + bridgeMesh.bounds.size.ToString("0"));
+                      " bridgeBounds=" + bridgeMesh.bounds.size.ToString("0") +
+                      " props(v=" + propsMesh.vertexCount + ",t=" + propsMesh.triangles.Length / 3 + ")" +
+                      " propsBounds=" + propsMesh.bounds.size.ToString("0") +
+                      " roadsX=" + RoadX.Length + " roadsZ=" + RoadZ.Length);
         }
 
         // Rebuilds only the BUILDINGS mesh. Used after the spawn house claims its

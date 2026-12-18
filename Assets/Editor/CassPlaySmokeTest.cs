@@ -47,6 +47,8 @@ namespace CassPrototype.EditorTools
             CassNetwork.AutoConnectEnabled = false; // batch smoke never dials live Photon / PlayFab
             ScooterCustomise.DeleteAllPrefs();
             HudCustomiser.DeleteAllPrefs();
+            ScooterUpgrades.ClearAll();
+            PlayerPrefs.DeleteKey(CassNetwork.CashMirrorPrefKey);
             PlayerPrefs.Save();
             stage = 0; stageTime = 0f; failures = 0;
             startTime = (float)EditorApplication.timeSinceStartup;
@@ -341,6 +343,18 @@ namespace CassPrototype.EditorTools
                 ". free mouse leaves the camera alone");
             Step(1, new KeyboardState(Key.Period));
             Check(!pc.CursorFree, ". again relocks the mouse");
+            Step(1, new KeyboardState());
+
+            // ---- / also frees the mouse, same toggle as ALT and . ----
+            Step(1, new KeyboardState(Key.Slash));
+            Check(pc.CursorFree, "/ toggles the cursor free like ALT and .");
+            Step(1, new KeyboardState());
+            float slashFreeYaw = pc.cameraTransform.localEulerAngles.y;
+            Step(10, new KeyboardState(), new MouseState { delta = new Vector2(140f, 0f) });
+            Check(pc.CursorFree && Mathf.Abs(Mathf.DeltaAngle(slashFreeYaw, pc.cameraTransform.localEulerAngles.y)) < 0.01f,
+                "/ free mouse leaves the camera alone");
+            Step(1, new KeyboardState(Key.Slash));
+            Check(!pc.CursorFree, "/ again relocks the mouse");
             Step(1, new KeyboardState());
 
             // ---- hold G snaps the view 180 deg backwards, release restores forward ----
@@ -903,8 +917,8 @@ namespace CassPrototype.EditorTools
             Check(controlsBody != null && controlsBody.fontSize >= 26 && controlsBody.text.Contains("2.2x") && controlsBody.text.Contains("2.5x") &&
                   controlsBody.text.Contains("ALT") && controlsBody.text.Contains("HANDLEBAR STAND") && controlsBody.text.Contains("HOLD W ALONE") &&
                   controlsBody.text.Contains("SPACE") && controlsBody.text.Contains("JUMP") &&
-                  controlsBody.text.Contains("G (HOLD)") && controlsBody.text.Contains("LOOK") && controlsBody.text.Contains("ALT OR ."),
-                "controls text enlarged + documents trick caps, ALT/. free mouse, SPACE jump, G look back and handlebar stand font=" + (controlsBody != null ? controlsBody.fontSize.ToString() : "missing"));
+                  controlsBody.text.Contains("G (HOLD)") && controlsBody.text.Contains("LOOK") && controlsBody.text.Contains("ALT / . / /"),
+                "controls text enlarged + documents trick caps, ALT/./ / free mouse, SPACE jump, G look back and handlebar stand font=" + (controlsBody != null ? controlsBody.fontSize.ToString() : "missing"));
             Transform settingsBodyT = pausePanelT != null ? pausePanelT.Find("SETTINGS_PANEL") : null;
             if (settingsBodyT != null)
             {
@@ -1090,8 +1104,8 @@ namespace CassPrototype.EditorTools
             Button guiCustomBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_CUSTOMISE") != null ? settingsBodyT.Find("BTN_GUI_CUSTOMISE").GetComponent<Button>() : null;
             Button guiHideBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_HIDE") != null ? settingsBodyT.Find("BTN_GUI_HIDE").GetComponent<Button>() : null;
             Check(hudCustom != null && hudCustom.panel != null && !hudCustom.panel.activeSelf &&
-                  hudCustom.items.Count == 9 && hudCustom.rows.Count == 9,
-                "HudCustomiser on HUD_CANVAS with hidden 9-row CUSTOMISE GUI panel");
+                  hudCustom.items.Count == 10 && hudCustom.rows.Count == 10,
+                "HudCustomiser on HUD_CANVAS with hidden 10-row CUSTOMISE GUI panel");
             Check(hudHideBtn != null && hudHideBtn == hudCustom.hudHideButton && hudHideLabel != null && hudHideLabel.text == "HIDE GUI" &&
                   socialBarT != null && ((RectTransform)socialBarT).sizeDelta.x >= 906f,
                 "HUD top-right has HIDE GUI button beside ROOM/CHAT/VOICE/CUSTOMISE barW=" +
@@ -1099,7 +1113,7 @@ namespace CassPrototype.EditorTools
             Check(guiCustomBtn != null && guiHideBtn != null && pause.guiCustomiseButton == guiCustomBtn &&
                   pause.guiHideButton == guiHideBtn && pause.guiHideButtonLabel != null && pause.guiHideButtonLabel.text == "HIDE GUI",
                 "pause SETTINGS has CUSTOMISE GUI + HIDE GUI buttons wired to PauseMenu");
-            if (hudCustom != null && hudCustom.panel != null && hudCustom.items.Count == 9 && hudCustom.rows.Count == 9 &&
+            if (hudCustom != null && hudCustom.panel != null && hudCustom.items.Count == 10 && hudCustom.rows.Count == 10 &&
                 guiCustomBtn != null && guiHideBtn != null && hudHideBtn != null && chatBtnT != null && statsT != null && speedoT != null && miniT != null)
             {
                 HudCustomiser.HudRow chatRow = null, statsRow = null, speedRow = null;
@@ -1993,6 +2007,236 @@ namespace CassPrototype.EditorTools
             Check(pause.policeModeText.text == "OFF", "police mode label follows selection=" + pause.policeModeText.text);
             pause.policeOffButton.onClick.Invoke();
 
+            // ---- STORE: catalogue, side button, modal, purchases, stacked buffs, PlayFab currency ----
+            StoreUI storeUi = Object.FindFirstObjectByType<StoreUI>();
+            SpeedometerUI speedoUi = Object.FindFirstObjectByType<SpeedometerUI>();
+            Transform storePanelT = hudRoot != null ? hudRoot.Find("STORE_PANEL") : null;
+            Check(storeUi != null && StoreUI.Instance == storeUi && storePanelT != null && storeUi.panel == storePanelT.gameObject &&
+                  storeUi.openButton != null && storeUi.closeButton != null && storeUi.cashText != null &&
+                  storeUi.statusText != null && storeUi.buildSummaryText != null,
+                "STORE component + panel + side button + readouts wired on HUD_CANVAS");
+            Check(storeUi != null && storeUi.openButton != null &&
+                  storeUi.openButton.GetComponentInChildren<Text>(true).text == "STORE" &&
+                  ((RectTransform)storeUi.openButton.transform).anchorMin.x >= 0.99f &&
+                  ((RectTransform)storeUi.openButton.transform).anchorMax.x >= 0.99f &&
+                  ((RectTransform)storeUi.openButton.transform).anchoredPosition.x < 0f,
+                "STORE side button sits on the right edge of the HUD");
+            Check(storeUi != null && storeUi.rows != null && storeUi.rows.Length == ScooterUpgrades.Catalogue.Length &&
+                  ScooterUpgrades.Catalogue.Length == 8 && storePanelT != null && !storePanelT.gameObject.activeSelf &&
+                  !StoreUI.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                "STORE panel starts hidden with 8 catalogue rows");
+            Check(ScooterUpgrades.CountInSection(UpgradeSection.CONTROLLER) == 2 &&
+                  ScooterUpgrades.CountInSection(UpgradeSection.BATTERY) == 2 &&
+                  ScooterUpgrades.CountInSection(UpgradeSection.MOTOR) == 3 &&
+                  ScooterUpgrades.CountInSection(UpgradeSection.BRAKES) == 1,
+                "catalogue sections: CONTROLLER 2, BATTERY 2, MOTOR 3, BRAKES 1");
+
+            UpgradeItem uG4Ultra = ScooterUpgrades.Find("ctrl_g4ultra");
+            UpgradeItem uVesc = ScooterUpgrades.Find("ctrl_vesc");
+            UpgradeItem u72 = ScooterUpgrades.Find("batt_72v");
+            UpgradeItem u84 = ScooterUpgrades.Find("batt_84v");
+            UpgradeItem uG4Max = ScooterUpgrades.Find("motor_g4max");
+            UpgradeItem uThunder = ScooterUpgrades.Find("motor_thunder3");
+            UpgradeItem uSpin = ScooterUpgrades.Find("motor_spindtend");
+            UpgradeItem uMagura = ScooterUpgrades.Find("brake_magura");
+            int minPrice = int.MaxValue, maxPrice = 0;
+            for (int i = 0; i < ScooterUpgrades.Catalogue.Length; i++)
+            {
+                minPrice = Mathf.Min(minPrice, ScooterUpgrades.Catalogue[i].Price);
+                maxPrice = Mathf.Max(maxPrice, ScooterUpgrades.Catalogue[i].Price);
+            }
+            Check(uG4Ultra != null && uVesc != null && u72 != null && u84 != null && uG4Max != null && uThunder != null && uSpin != null && uMagura != null &&
+                  uG4Ultra.Price == 3000 && uVesc.Price == 8400 && uVesc.unitPrice == 4200 && uVesc.units == 2 &&
+                  u72.Price == 5500 && u84.Price == 9800 && uG4Max.Price == 6200 && uThunder.Price == 11500 &&
+                  uSpin.Price == 15000 && uMagura.Price == 3400 && minPrice == 3000 && maxPrice == 15000,
+                "catalogue prices: cheapest $3,000, VESC $4,200 x2 = $8,400, best $15,000 range=" + minPrice + ".." + maxPrice);
+            Check(uG4Ultra.EffectLabel.Contains("4% ACCEL") && uG4Ultra.EffectLabel.Contains("5% SPEED") &&
+                  uVesc.EffectLabel.Contains("15% ACCEL") && uVesc.EffectLabel.Contains("10% SPEED") &&
+                  u72.EffectLabel.Contains("20% ACCEL") && u72.EffectLabel.Contains("20% SPEED") &&
+                  u84.EffectLabel.Contains("30% ACCEL") && u84.EffectLabel.Contains("30% SPEED") &&
+                  uG4Max.EffectLabel.Contains("15% ACCEL") && uG4Max.EffectLabel.Contains("15% SPEED") &&
+                  uThunder.EffectLabel.Contains("20% ACCEL") && uThunder.EffectLabel.Contains("20% SPEED") &&
+                  uSpin.EffectLabel.Contains("40% ACCEL") && uSpin.EffectLabel.Contains("45% SPEED") &&
+                  uMagura.EffectLabel.Contains("20% BRAKING"),
+                "catalogue buffs match the store sheet");
+            Check(CassNetwork.CashCurrencyCode == "CASH" && CassNetwork.CloudUpgradesKey == "upgrades" &&
+                  CassNetwork.CloudCashMirrorKey == "cashmirror",
+                "PlayFab currency code is CASH; user data carries upgrades + cashmirror");
+
+            if (storeUi != null && storeUi.rows != null && storeUi.rows.Length == 8 &&
+                uG4Ultra != null && uVesc != null && u72 != null && u84 != null && uG4Max != null &&
+                uThunder != null && uSpin != null && uMagura != null && storePanelT != null)
+            {
+                GameSettings.MaxSpeedKmh = 120f;
+                GameSettings.AccelerationSetting = 40f;
+                GameSettings.BrakingSetting = 40f;
+                ScooterUpgrades.ClearAll();
+                eco.ResetProgress();
+                float baseAccel = GameSettings.STOCK_ACCELERATION * (40f / 70f);
+                float baseBrake = GameSettings.STOCK_BRAKE_DECEL * (40f / 70f);
+                Check(Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel) < 0.001f &&
+                      Mathf.Abs(GameSettings.BrakeDecelerationMs2 - baseBrake) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 120f / 3.6f) < 0.001f &&
+                      ScooterUpgrades.OwnedCount == 0 && ScooterUpgrades.AccelerationBonus == 0f &&
+                      ScooterUpgrades.SpeedBonus == 0f && ScooterUpgrades.BrakeBonus == 0f,
+                    "no upgrades -> settings untouched accel=" + GameSettings.AccelerationMs2.ToString("0.000") +
+                    " max=" + GameSettings.MaxSpeedMs.ToString("0.000"));
+
+                // Broken: no cash -> refused and no part owned.
+                string msg;
+                PurchaseResult poor = ScooterUpgrades.Buy("ctrl_g4ultra", eco, out msg);
+                Check(poor == PurchaseResult.TOO_EXPENSIVE && !ScooterUpgrades.IsOwned("ctrl_g4ultra") &&
+                      eco.Cash == 0 && msg.Contains("3,000"),
+                    "buying with $0 is refused and leaves no part owned msg=" + msg);
+                Check(ScooterUpgrades.Buy("nope", eco, out msg) == PurchaseResult.UNKNOWN_ITEM, "unknown store id refused");
+
+                // Fund the wallet and buy through the actual UI row button.
+                eco.AddCash(30000);
+                Check(eco.Cash == 30000, "AddCash credits the wallet cash=" + eco.Cash);
+                storeUi.openButton.onClick.Invoke();
+                Check(storeUi.PanelOpen && storePanelT.gameObject.activeSelf && StoreUI.AnyModalOpen &&
+                      CassNetworkUI.BlocksGameplay && CassNetworkUI.AnyModalOpen &&
+                      Cursor.lockState == CursorLockMode.None && Cursor.visible &&
+                      storeUi.cashText.text == "CASH  $30,000",
+                    "side button opens STORE modal, frees cursor + shows wallet=" + storeUi.cashText.text);
+
+                StoreUI.Row g4Row = storeUi.rows[0];
+                for (int i = 0; i < storeUi.rows.Length; i++)
+                    if (storeUi.rows[i].id == "ctrl_g4ultra") g4Row = storeUi.rows[i];
+                Check(g4Row.buyButton != null && g4Row.buyButton.interactable && g4Row.buyLabel.text == "BUY" &&
+                      g4Row.priceText.text == "$3,000",
+                    "affordable G4 ULTRA row is clickable price=" + g4Row.priceText.text);
+                g4Row.buyButton.onClick.Invoke();
+                Check(ScooterUpgrades.IsOwned("ctrl_g4ultra") && eco.Cash == 27000 &&
+                      PlayerPrefs.GetInt("cass.store.ctrl_g4ultra", 0) == 1 &&
+                      PlayerPrefs.GetString(ScooterUpgrades.OwnedCsvKey, "").Contains("ctrl_g4ultra") &&
+                      g4Row.buyLabel.text == "OWNED" && g4Row.priceText.text == "FITTED" && !g4Row.buyButton.interactable &&
+                      storeUi.cashText.text == "CASH  $27,000",
+                    "clicking BUY fits G4 ULTRA, charges $3,000, persists pref + updates row cash=" + eco.Cash);
+                Check(Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.04f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.05f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.04f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - (120f * 1.05f / 3.6f)) < 0.001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 126f) < 0.001f,
+                    "G4 ULTRA buffs stack on settings: +4% accel, +5% speed -> " + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0") + " km/h");
+
+                // Max speed roofline on the speedometer follows the buffed top end.
+                MethodInfo speedoUpdate = typeof(SpeedometerUI).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                if (speedoUpdate != null && speedoUi != null) { try { speedoUpdate.Invoke(speedoUi, null); } catch { } }
+                Check(speedoUi != null && speedoUi.maxSpeedText != null && speedoUi.maxSpeedText.text == "MAX 126 KM/H",
+                    "speedometer max label follows effective speed=" + (speedoUi != null && speedoUi.maxSpeedText != null ? speedoUi.maxSpeedText.text : "missing"));
+
+                // Insufficient funds after one purchase: 72V needs $5,500, wallet has $27,000 then drain.
+                int cashBeforeVesc = eco.Cash;
+                PurchaseResult vescRes = ScooterUpgrades.Buy("ctrl_vesc", eco, out msg);
+                Check(vescRes == PurchaseResult.BOUGHT && eco.Cash == cashBeforeVesc - 8400 && eco.Cash == 18600 &&
+                      msg.Contains("VESC CONTROLLER"),
+                    "VESC pair costs $4,200 x 2 = $8,400 cash=" + eco.Cash);
+                Check(Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.19f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.15f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.19f) < 0.001f,
+                    "VESC stacks with G4 ULTRA -> accel +19% speed +15%");
+
+                // Owned part cannot be bought twice through the row button.
+                int cashBeforeDup = eco.Cash;
+                storeUi.rows[0].buyButton.onClick.Invoke();
+                Check(eco.Cash == cashBeforeDup && storeUi.statusText.text.Contains("ALREADY FITTED"),
+                    "clicking an owned row charges nothing status=" + storeUi.statusText.text);
+
+                // Battery stack: 72V + 84V.
+                eco.AddCash(15300); // 18600 + 15300 = 33900
+                ScooterUpgrades.Buy("batt_72v", eco, out msg);
+                ScooterUpgrades.Buy("batt_84v", eco, out msg);
+                Check(ScooterUpgrades.IsOwned("batt_72v") && ScooterUpgrades.IsOwned("batt_84v") && eco.Cash == 18600 &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.69f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.65f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 198f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 198f / 3.6f) < 0.001f,
+                    "72V + 84V batteries stack -> accel +69% speed +65% top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0"));
+                Check(!eco.TrySpend(eco.Cash + 1) && eco.Cash == 18600, "TrySpend refuses when wallet is short");
+
+                // Brakes: Magura $3,400, needs +20% braking.
+                eco.AddCash(100); // 18700
+                storeUi.Refresh();
+                for (int i = 0; i < storeUi.rows.Length; i++)
+                    if (storeUi.rows[i].id == "brake_magura")
+                    {
+                        storeUi.rows[i].buyButton.onClick.Invoke();
+                    }
+                Check(ScooterUpgrades.IsOwned("brake_magura") && Mathf.Abs(ScooterUpgrades.BrakeBonus - 0.20f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.BrakeDecelerationMs2 - baseBrake * 1.20f) < 0.001f,
+                    "MAGURA BRAKES gives +20% braking decel=" + GameSettings.BrakeDecelerationMs2.ToString("0.000"));
+
+                // Motors: G4 MAX, Thunder 3, SpindTend. Buy all three.
+                eco.AddCash(32700);
+                ScooterUpgrades.Buy("motor_g4max", eco, out msg);
+                ScooterUpgrades.Buy("motor_thunder3", eco, out msg);
+                ScooterUpgrades.Buy("motor_spindtend", eco, out msg);
+                Check(ScooterUpgrades.OwnedCount == 8 && Mathf.Abs(ScooterUpgrades.AccelerationBonus - 1.44f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.45f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.BrakeBonus - 0.20f) < 0.0001f &&
+                      ScooterUpgrades.TotalSpent == 62800 &&
+                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 2.44f) < 0.001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 294f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 294f / 3.6f) < 0.001f,
+                    "all 8 parts stacked: accel +144%, speed +145%, brake +20%, top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0") +
+                    " spent=" + ScooterUpgrades.TotalSpent);
+                storeUi.Refresh();
+                Check(storeUi.buildSummaryText.text.Contains("ACCEL +144%") && storeUi.buildSummaryText.text.Contains("SPEED +145%") &&
+                      storeUi.buildSummaryText.text.Contains("BRAKING +20%") && storeUi.buildSummaryText.text.Contains("8/8") &&
+                      g4Row.effectText.text.Contains("%"),
+                    "store build summary reflects stacked buffs summary=" + storeUi.buildSummaryText.text);
+
+                string savedCsv = ScooterUpgrades.ExportOwnedCsv();
+                Check(savedCsv.Split(',').Length == 8, "owned parts persist as 8-id CSV=" + savedCsv);
+                ScooterUpgrades.ClearAll();
+                Check(ScooterUpgrades.OwnedCount == 0 && Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 120f) < 0.001f &&
+                      !PlayerPrefs.HasKey("cass.store.motor_g4max") && !PlayerPrefs.HasKey(ScooterUpgrades.OwnedCsvKey),
+                    "ClearAll removes every part + pref and drops buffs");
+                bool imported = ScooterUpgrades.ImportOwnedCsv(savedCsv);
+                Check(imported && ScooterUpgrades.OwnedCount == 8 && Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.45f) < 0.0001f &&
+                      PlayerPrefs.GetInt("cass.store.motor_spindtend", 0) == 1,
+                    "cloud import restores all owned parts + buffs");
+                Check(!ScooterUpgrades.ImportOwnedCsv("bogus,not_a_part") && ScooterUpgrades.OwnedCount == 8,
+                    "unknown ids in cloud import are ignored");
+                Check(ScooterUpgrades.Buy("ctrl_vesc", eco, out msg) == PurchaseResult.ALREADY_OWNED && msg.Contains("ALREADY FITTED"),
+                    "Buy returns ALREADY_OWNED for a restored part");
+
+                // ESC closes the store and relocks the mouse. Batch mode never holds
+                // CursorLockMode.Locked, so assert the lock request via Cursor.visible + CursorFree.
+                bool escClosed = CassNetworkUI.CloseModalOnEscape();
+                Check(escClosed && !storeUi.PanelOpen && !StoreUI.AnyModalOpen &&
+                      !CassNetworkUI.BlocksGameplay && !pc.CursorFree && !Cursor.visible,
+                    "ESC closes STORE, clears modal block and relocks the cursor");
+                storeUi.openButton.onClick.Invoke();
+                netUi.OpenRoomPanel();
+                Check(!storeUi.PanelOpen && netUi.roomPanel.activeSelf, "opening ROOM panel closes the STORE");
+                netUi.ClosePanels();
+                storeUi.openButton.onClick.Invoke();
+                Check(storeUi.PanelOpen, "STORE reopens from the side button");
+                storeUi.closeButton.onClick.Invoke();
+                Check(!storeUi.PanelOpen && !StoreUI.AnyModalOpen, "STORE close button closes the panel");
+
+                // Cash sync: offline SyncCash is a no-op; currency name + delta path exist.
+                int pushesBefore = net.CashSyncPushes;
+                bool cashSyncedOffline = net.SyncCash(eco.Cash);
+                Check(!cashSyncedOffline && net.CashSyncPushes == pushesBefore &&
+                      net.CashSyncStatus == "OFFLINE" && CassNetwork.CashCurrencyCode == "CASH",
+                    "SyncCash is a no-op while PlayFab is offline (syncs when logged in)");
+
+                ScooterUpgrades.ClearAll();
+                eco.ResetProgress();
+                GameSettings.MaxSpeedKmh = 120f;
+                GameSettings.AccelerationSetting = 40f;
+                GameSettings.BrakingSetting = 40f;
+            }
+            // put settings back to defaults after store checks
+            GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;
+            GameSettings.AccelerationSetting = GameSettings.DEFAULT_DRIVE;
+            GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
+            StoreUI.ForceCloseAll();
+            if (storeUi != null) storeUi.Refresh();
+
             // ---- CITY MAP minimap HUD + remote player markers ----
             Check(mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null,
                 "MINIMAP widget exists under HUD_CANVAS with map image, header and footer");
@@ -2059,7 +2303,7 @@ namespace CassPrototype.EditorTools
                 Check(lApex.Pos.x > 675f && lApexCol.r >= 45 && lApexCol.b >= 60,
                     "MINIMAP draws the 180 hairpin at (" + lApex.Pos.x.ToString("0") + "," + lApex.Pos.y.ToString("0") + ") px=" + lApexCol);
                 CassWorldLayout.HighwayPoint lViaduct = CassWorldLayout.EvaluateLongHighway(miniLpts, 85f);
-                CassWorldLayout.HighwayPoint lPixViaduct = new CassWorldLayout.HighwayPoint { Pos = lViaduct.Pos + lViaduct.Right * 6.6f };
+                CassWorldLayout.HighwayPoint lPixViaduct = new CassWorldLayout.HighwayPoint { Pos = lViaduct.Pos + lViaduct.Right * 7.2f };
                 Color32 lViaductCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixViaduct.Pos.x, lPixViaduct.Pos.y));
                 Check(lViaductCol.r >= 130 && lViaductCol.g >= 130 && lViaductCol.b >= 140,
                     "MINIMAP draws long highway river viaduct in bridge colour at (" + lViaduct.Pos.x.ToString("0") + "," + lViaduct.Pos.y.ToString("0") + ") px=" + lViaductCol);
@@ -2169,6 +2413,96 @@ namespace CassPrototype.EditorTools
                 Debug.Log("[SMOKE] env log: houses verts=" + housesMf.sharedMesh.vertexCount + " tris=" + housesMf.sharedMesh.triangles.Length / 3 +
                           " buildings verts=" + bldMf.sharedMesh.vertexCount + " tris=" + bldMf.sharedMesh.triangles.Length / 3 +
                           " roadBounds=" + roadsMf.sharedMesh.bounds.size.ToString("0"));
+
+                // ---- map expansion: west -198 / south -210 roads, grown ground + outer rows ----
+                float groundY = ClassGroundY(mapT);
+                Check(CassWorldLayout.RoadX.Length == 9 && CassWorldLayout.RoadZ.Length == 10 &&
+                      Mathf.Approximately(CassWorldLayout.RoadX[0], -198f) && Mathf.Approximately(CassWorldLayout.RoadX[1], -158f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadX[5], 2f) && Mathf.Approximately(CassWorldLayout.RoadX[8], 122f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadZ[0], -210f) && Mathf.Approximately(CassWorldLayout.RoadZ[1], -170f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadZ[5], -10f) && Mathf.Approximately(CassWorldLayout.RoadZ[9], 140f) &&
+                      Mathf.Approximately(CassWorldLayout.SpawnJunctionX, 2f) && Mathf.Approximately(CassWorldLayout.SpawnJunctionZ, -10f),
+                    "road grid expanded west (-198) + south (-210) with the spawn junction still at (2, -10)");
+                Check(Mathf.Approximately(CassWorldLayout.GridXMin, -204f) && Mathf.Approximately(CassWorldLayout.GridXMax, 128f) &&
+                      Mathf.Approximately(CassWorldLayout.GridZMin, -216f) && Mathf.Approximately(CassWorldLayout.GridZMax, 146f) &&
+                      Mathf.Approximately(CassWorldLayout.GroundXMin, -252f) && Mathf.Approximately(CassWorldLayout.GroundZMin, -264f),
+                    "grid + ground extents follow the new roads grid=" + CassWorldLayout.GridXMin + ".." + CassWorldLayout.GridXMax +
+                    " x " + CassWorldLayout.GridZMin + ".." + CassWorldLayout.GridZMax);
+                Check(Mathf.Abs(roadsMf.sharedMesh.bounds.size.x - 332f) < 0.6f &&
+                      Mathf.Abs(roadsMf.sharedMesh.bounds.size.z - 362f) < 0.6f,
+                    "ROADS mesh bounds cover 332 x 362 m bounds=" + roadsMf.sharedMesh.bounds.size.ToString("0.0"));
+                Check(hb.size.x > 480f && hb.size.z > 360f,
+                    "HOUSES outer rows grew with the grid bounds=" + hb.size.ToString("0"));
+                Transform groundCube = mapT.Find("Cube");
+                Check(groundCube != null && Mathf.Abs(groundCube.localScale.x - 972f) < 0.5f &&
+                      Mathf.Abs(groundCube.localScale.z - 459f) < 0.5f,
+                    "ground slab resized for the expanded map scale=" + (groundCube != null ? groundCube.localScale.ToString("0") : "missing"));
+                RaycastHit newRoadHit;
+                bool hitNewRoad = Physics.Raycast(new Vector3(-118f, 5f, -130f), Vector3.down, out newRoadHit, 20f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitNewRoad && newRoadHit.collider.gameObject.name == "ROADS" &&
+                      Mathf.Abs(newRoadHit.point.y - (groundY + CassWorldLayout.RoadLift)) < 0.06f,
+                    "new west-south intersection is solid asphalt y=" + (hitNewRoad ? newRoadHit.point.y.ToString("0.000") : "none"));
+                RaycastHit newGroundHit;
+                bool hitNewGround = Physics.Raycast(new Vector3(-240f, 5f, -220f), Vector3.down, out newGroundHit, 30f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitNewGround && Mathf.Abs(newGroundHit.point.y - groundY) < 0.08f,
+                    "ground slab extends under the new west-south outskirts y=" + (hitNewGround ? newGroundHit.point.y.ToString("0.000") : "none") +
+                    " groundY=" + groundY.ToString("0.000"));
+                RaycastHit junctionProbe;
+                bool hitJunction = Physics.Raycast(new Vector3(CassWorldLayout.SpawnJunctionX, 100f, CassWorldLayout.SpawnJunctionZ), Vector3.down,
+                    out junctionProbe, 300f, ~0, QueryTriggerInteraction.Ignore);
+                Check(hitJunction && Mathf.Abs(junctionProbe.point.y - groundY) < 0.08f,
+                    "police ground probe still lands on the spawn junction y=" + (hitJunction ? junctionProbe.point.y.ToString("0.000") : "none"));
+
+                // ---- street dressing: PROPS mesh (lamps, trees, benches, bins, hydrants, lights, parked cars) ----
+                Transform tProps = mapT.Find("PROPS");
+                MeshFilter propsMf = tProps != null ? tProps.GetComponent<MeshFilter>() : null;
+                MeshRenderer propsMr = tProps != null ? tProps.GetComponent<MeshRenderer>() : null;
+                MeshCollider propsMc = tProps != null ? tProps.GetComponent<MeshCollider>() : null;
+                bool propsBuilt = propsMf != null && propsMf.sharedMesh != null && propsMr != null && propsMc != null;
+                Check(propsBuilt && propsMf.sharedMesh.vertexCount > 10000 && propsMr.sharedMaterials.Length == 9 &&
+                      propsMc.sharedMesh == propsMf.sharedMesh,
+                    "PROPS mesh + 9 materials + MeshCollider built verts=" + (propsBuilt ? propsMf.sharedMesh.vertexCount : 0) +
+                    " mats=" + (propsMr != null ? propsMr.sharedMaterials.Length : 0));
+                if (propsBuilt)
+                {
+                    int propMatsOk = 0;
+                    for (int i = 0; i < propsMr.sharedMaterials.Length; i++)
+                        if (propsMr.sharedMaterials[i] != null && propsMr.sharedMaterials[i].name.StartsWith("ENV_PROP_")) propMatsOk++;
+                    Bounds pb = propsMf.sharedMesh.bounds;
+                    Check(propMatsOk == 9 && pb.size.x > 330f && pb.size.z > 360f && pb.min.x < -200f && pb.max.x > 130f &&
+                          pb.min.z < -210f && pb.max.z > 140f && pb.size.y > 4f,
+                        "PROPS span the expanded map with ENV_PROP_ materials bounds=" + pb.size.ToString("0") +
+                        " mats=" + propMatsOk + "/9");
+
+                    // No street furniture or parked cars inside the spawn house/garage lot.
+                    Vector3[] pv = propsMf.sharedMesh.vertices;
+                    Matrix4x4 mapM = mapT.localToWorldMatrix;
+                    int vertsInLot = 0;
+                    for (int i = 0; i < pv.Length; i++)
+                    {
+                        Vector3 w = mapM.MultiplyPoint3x4(pv[i]);
+                        if (w.x > CassSpawnLayout.BlockMinX + 0.05f && w.x < CassSpawnLayout.BlockMaxX - 0.05f &&
+                            w.z > CassSpawnLayout.BlockMinZ + 0.05f && w.z < CassSpawnLayout.BlockMaxZ - 0.05f)
+                            vertsInLot++;
+                    }
+                    Check(vertsInLot == 0, "no PROPS vertices inside the spawn lot verts=" + vertsInLot);
+
+                    // A street light stands on the new west road's kerb and has a solid pole collider.
+                    float lampX = CassWorldLayout.RoadX[0] - CassWorldLayout.RoadHalf - 1.05f;
+                    RaycastHit lampHit;
+                    bool hitLamp = Physics.Raycast(new Vector3(lampX - 2.5f, groundY + 2.2f, -194f), Vector3.right,
+                        out lampHit, 5f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitLamp && lampHit.collider.gameObject.name == "PROPS",
+                        "new west road has a street-light pole collider near z=-194 hit=" + (hitLamp ? lampHit.collider.name : "none"));
+                }
+
+                // Street furniture is verified; parked cars sit in the road shoulders, so
+                // clear PROPS before the driving checks that run down the grid streets.
+                if (tProps != null)
+                {
+                    tProps.gameObject.SetActive(false);
+                    Physics.SyncTransforms();
+                }
             }
 
             // ---- spawn house + garage + per-player scooter spawner ----
@@ -2704,9 +3038,9 @@ namespace CassPrototype.EditorTools
                 if (bus != null)
                 {
                     bus.yaw = 90f; bus.role = PoliceRole.Patrol; bus.holdTimer = 0f;
-                    bus.currentNode = CassWorldLayout.NodeId(4, 4);
+                    bus.currentNode = CassWorldLayout.NodeId(4, 5);
                     bus.prevNode = bus.currentNode;
-                    bus.nextNode = CassWorldLayout.NodeId(5, 4);
+                    bus.nextNode = CassWorldLayout.NodeId(5, 5);
                     bus.transform.position = new Vector3(riderW.x - 12f, roadY, riderW.z);
                     bus.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
                     bus.targetPoint = new Vector3(42f, roadY, riderW.z);
@@ -2752,9 +3086,9 @@ namespace CassPrototype.EditorTools
                 if (bus2 != null)
                 {
                     bus2.yaw = 90f; bus2.role = PoliceRole.Patrol; bus2.holdTimer = 0f;
-                    bus2.currentNode = CassWorldLayout.NodeId(4, 4);
+                    bus2.currentNode = CassWorldLayout.NodeId(4, 5);
                     bus2.prevNode = bus2.currentNode;
-                    bus2.nextNode = CassWorldLayout.NodeId(5, 4);
+                    bus2.nextNode = CassWorldLayout.NodeId(5, 5);
                     bus2.transform.position = new Vector3(riderW2.x - 12f, roadY, riderW2.z);
                     bus2.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
                     bus2.targetPoint = new Vector3(42f, roadY, riderW2.z);
@@ -2899,7 +3233,7 @@ namespace CassPrototype.EditorTools
                     foreach (Transform t in map.transform)
                         if (t.name == "ROADS" || t.name == "ROAD_MARKINGS" || t.name == "SIDEWALKS" || t.name == "HOUSES" || t.name == "BUILDINGS" ||
                             t.name == "HIGHWAY" || t.name == "HIGHWAY_MARKINGS" || t.name == "BRIDGE" || t.name == "RIVER" || t.name == "OFFROAD" ||
-                            t.name == "SPAWN_HOUSE")
+                            t.name == "SPAWN_HOUSE" || t.name == "PROPS")
                             list.Add(t.gameObject);
                 }
                 envRoots = list.ToArray();

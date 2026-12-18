@@ -147,7 +147,12 @@ namespace CassPrototype
             }
         }
 
-        public static float MaxSpeedMs => MaxSpeedKmh / 3.6f;
+        // Store parts stack on top of the sliders: the slider sets the base, the
+        // upgrade percentages multiply it. MaxSpeedMs is what the physics consumes,
+        // so every consumer (scooter, audio, speedo) sees the same buffed top end.
+        public static float MaxSpeedMs => EffectiveMaxSpeedKmh / 3.6f;
+
+        public static float EffectiveMaxSpeedKmh => MaxSpeedKmh * (1f + ScooterUpgrades.SpeedBonus);
 
         // 10 - 70 response slider. 40 = default, 70 = stock acceleration (9.5 m/s^2).
         public static float AccelerationSetting
@@ -163,8 +168,11 @@ namespace CassPrototype
             set { SetDrive(ref s_Braking, value, KEY_BRAKE); }
         }
 
-        public static float AccelerationMs2 => STOCK_ACCELERATION * (AccelerationSetting / MAX_DRIVE);
-        public static float BrakeDecelerationMs2 => STOCK_BRAKE_DECEL * (BrakingSetting / MAX_DRIVE);
+        public static float AccelerationMs2 =>
+            STOCK_ACCELERATION * (AccelerationSetting / MAX_DRIVE) * (1f + ScooterUpgrades.AccelerationBonus);
+
+        public static float BrakeDecelerationMs2 =>
+            STOCK_BRAKE_DECEL * (BrakingSetting / MAX_DRIVE) * (1f + ScooterUpgrades.BrakeBonus);
 
         public static PoliceMode PoliceMode
         {

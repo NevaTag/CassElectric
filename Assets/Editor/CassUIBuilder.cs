@@ -508,12 +508,12 @@ namespace CassPrototype.EditorTools
             string[] ids =
             {
                 HudCustomiser.IdRoom, HudCustomiser.IdChat, HudCustomiser.IdVoice, HudCustomiser.IdCustomise, HudCustomiser.IdHideGui,
-                HudCustomiser.IdStats, HudCustomiser.IdSpeedo, HudCustomiser.IdMinimap, HudCustomiser.IdHint
+                HudCustomiser.IdStore, HudCustomiser.IdStats, HudCustomiser.IdSpeedo, HudCustomiser.IdMinimap, HudCustomiser.IdHint
             };
             string[] names =
             {
                 "ROOM BUTTON", "CHAT BUTTON", "VOICE BUTTON", "CUSTOMISE BUTTON", "HIDE GUI BUTTON",
-                "STATS / CASH", "SPEEDOMETER", "MINIMAP", "CONTROLS HINT"
+                "STORE BUTTON", "STATS / CASH", "SPEEDOMETER", "MINIMAP", "CONTROLS HINT"
             };
 
             for (int i = 0; i < ids.Length; i++)
@@ -697,7 +697,7 @@ namespace CassPrototype.EditorTools
 
             // ----- CONTROLS HINT -----
             Text hint = NewText("CONTROLS_HINT", root,
-                "E - MOUNT   W A S D - RIDE / STEER   SHIFT + W - WHEELIE   SPACE - JUMP   G - LOOK BACK   S - DROP FRONT   1-4 - TRICKS   ALT / . - FREE MOUSE   V - THIRD PERSON   ESC - MENU",
+                "E - MOUNT   W A S D - RIDE / STEER   SHIFT + W - WHEELIE   SPACE - JUMP   G - LOOK BACK   S - DROP FRONT   1-4 - TRICKS   ALT / . / / - FREE MOUSE   V - THIRD PERSON   ESC - MENU",
                 17, new Color(1f, 1f, 1f, 0.72f), TextAnchor.MiddleLeft, font);
             Place(hint.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(28f, 22f), new Vector2(1800f, 30f));
 
@@ -706,6 +706,23 @@ namespace CassPrototype.EditorTools
 
             // ----- CITY MAP (bottom-left; inserted ahead of the social panels) -----
             CassMinimapBuilder.BuildInto(canvas.transform, font);
+
+            // ----- STORE: side button on the right edge + the upgrade panel -----
+            StoreUI.Row[] storeRows;
+            Button storeSideBtn, storeCloseBtn;
+            Text storeCashText, storeStatusText, storeBuildText;
+            RectTransform storePanel = BuildStorePanel(root, font, out storeRows, out storeSideBtn,
+                out storeCloseBtn, out storeCashText, out storeStatusText, out storeBuildText);
+
+            StoreUI storeUi = canvas.gameObject.AddComponent<StoreUI>();
+            storeUi.panel = storePanel.gameObject;
+            storeUi.openButton = storeSideBtn;
+            storeUi.closeButton = storeCloseBtn;
+            storeUi.cashText = storeCashText;
+            storeUi.statusText = storeStatusText;
+            storeUi.buildSummaryText = storeBuildText;
+            storeUi.rows = storeRows;
+            storeUi.wallet = economy;
 
             // ----- PAUSE MENU (hidden by default) -----
             RectTransform pm = NewRect("PAUSE_MENU", root);
@@ -877,7 +894,7 @@ namespace CassPrototype.EditorTools
                 "SPACE - JUMP THE SCOOTER - LIGHTER WHILE RISING, HEAVIER ON THE WAY DOWN\n" +
                 "V - TOGGLE THIRD PERSON / FIRST PERSON\n" +
                 "G (HOLD) - SNAP THE CAMERA BACKWARDS - RELEASE TO LOOK FORWARD AGAIN\n" +
-                "ALT OR . - FREE MOUSE FOR CHAT / ROOMS - PRESS AGAIN TO LOOK\n" +
+                "ALT / . / / - FREE MOUSE FOR CHAT / ROOMS / STORE - PRESS AGAIN TO LOOK\n" +
                 "1 - ONE-HANDER (2.2x CAP)   2 - NO-HANDER (2.5x CAP)   3 - SWAP FEET (STANCE)\n" +
                 "4 - HANDLEBAR STAND (CLIMB ON THE BARS, T-POSE BALANCE, STILL STEER WITH W A S D)\n" +
                 "SWAP FEET CHANGES YOUR STANCE AND STACKS WITH ONE-HANDER / NO-HANDER\n" +
@@ -928,6 +945,12 @@ namespace CassPrototype.EditorTools
             Place(updateBody, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -208f), new Vector2(220f, 640f));
 
             Text updatesText = NewText("UPDATES_TEXT", updateBody,
+                "v0.6 - CASH STORE + CITY GROWTH\n" +
+                "- STORE: CONTROLLERS, BATTERIES, MOTORS, BRAKES\n" +
+                "- PARTS STACK ON YOUR SETTINGS + SAVE TO PLAYFAB\n" +
+                "- CASH SYNCS TO PLAYFAB AS THE CASH CURRENCY\n" +
+                "- WEST + SOUTH DISTRICTS, LAMPS, TREES, CARS\n" +
+                "- / ALSO FREES THE MOUSE\n\n" +
                 "v0.5 - ROAD & MAP UPDATE\n" +
                 "- REALLY LONG STRAIGHT HIGHWAY EAST\n" +
                 "- HAIRPIN TURN REJOINS THE TOWN\n" +
@@ -1034,6 +1057,7 @@ namespace CassPrototype.EditorTools
             hudItems.Add(MakeHudItem(HudCustomiser.IdVoice, "VOICE", social.voiceButton.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdCustomise, "CUSTOMISE", social.customiseButton.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdHideGui, "HIDE GUI", social.hideGuiButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdStore, "STORE", storeSideBtn.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdStats, "STATS", stats));
             hudItems.Add(MakeHudItem(HudCustomiser.IdSpeedo, "SPEEDOMETER", speedo));
             hudItems.Add(MakeHudItem(HudCustomiser.IdMinimap, "MINIMAP", root.Find("MINIMAP") as RectTransform));
@@ -1052,6 +1076,136 @@ namespace CassPrototype.EditorTools
 
             pm.gameObject.SetActive(false);
             return pause;
+        }
+
+        // ---------- STORE panel + side button ----------
+
+        static RectTransform BuildStorePanel(Transform root, Font font,
+            out StoreUI.Row[] rows, out Button sideButton, out Button closeButton,
+            out Text cashText, out Text statusText, out Text buildSummary)
+        {
+            Text label;
+
+            // Side button: right edge of the HUD, clear of the speedometer.
+            sideButton = MakeButton("BTN_STORE", root, "STORE", font, 24,
+                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, 96f), new Vector2(156f, 64f), out label, true);
+
+            RectTransform panelRoot = NewRect("STORE_PANEL", root);
+            Stretch(panelRoot, 0f, 0f, 0f, 0f);
+
+            Image dim = NewImage("DIM", panelRoot, Dim);
+            Stretch(dim.rectTransform, 0f, 0f, 0f, 0f);
+            dim.raycastTarget = true;
+
+            Image box = NewImage("PANEL", panelRoot, PanelBg);
+            Place(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240f, 880f));
+            box.raycastTarget = true;
+
+            Image accent = NewImage("ACCENT", box.transform, Orange);
+            Place(accent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(1240f, 6f));
+
+            Text title = NewText("TITLE", box.transform, "STORE", 60, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(360f, 72f));
+
+            Text subtitle = NewText("SUBTITLE", box.transform,
+                "UPGRADES STACK ON TOP OF YOUR SETTINGS - PAY WITH THE CASH YOU EARN RIDING", 15,
+                new Color(1f, 1f, 1f, 0.52f), TextAnchor.MiddleCenter, font);
+            Place(subtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(1000f, 24f));
+
+            cashText = NewText("CASH_TEXT", box.transform, "CASH  $0", 30, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(cashText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-92f, -26f), new Vector2(460f, 40f));
+
+            closeButton = MakeButton("STORE_CLOSE", box.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            // Two columns of part rows: CONTROLLER / BATTERY / BRAKES on the left,
+            // MOTOR on the right, with the cash + sync notes under it.
+            const float colW = 560f;
+            List<StoreUI.Row> list = new List<StoreUI.Row>();
+            UpgradeSection[] leftSections = { UpgradeSection.CONTROLLER, UpgradeSection.BATTERY, UpgradeSection.BRAKES };
+            UpgradeSection[] rightSections = { UpgradeSection.MOTOR };
+
+            BuildStoreColumn(box.transform, font, list, leftSections, 40f, -118f, colW);
+            BuildStoreColumn(box.transform, font, list, rightSections, 640f, -118f, colW);
+
+            Text infoHeader = NewText("INFO_HEADER", box.transform, "HOW PARTS WORK", 22, Orange, TextAnchor.MiddleLeft, font);
+            Place(infoHeader.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -408f), new Vector2(400f, 26f));
+
+            Image infoRule = NewImage("INFO_RULE", box.transform, new Color(1f, 1f, 1f, 0.12f));
+            Place(infoRule.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(770f, -420f), new Vector2(430f, 2f));
+
+            Text infoBody = NewText("INFO_BODY", box.transform,
+                "PARTS ARE PERMANENT AND STACK TOGETHER\n" +
+                "ACCEL / SPEED / BRAKING BUFFS APPLY ON TOP OF THE\n" +
+                "SETTINGS SLIDERS IN THE PAUSE MENU\n\n" +
+                "EARN CASH: 10 KM/H = $0.50/S, 100 KM/H = $3.00/S\n" +
+                "WHEELIE MULTIPLIER STACKS ON TOP OF THE PAY RATE\n\n" +
+                "CASH SYNCS TO PLAYFAB AS THE CASH CURRENCY\n" +
+                "PARTS SAVE WITH YOUR PLAYFAB ACCOUNT TOO",
+                15, new Color(1f, 1f, 1f, 0.72f), TextAnchor.UpperLeft, font);
+            Place(infoBody.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -442f), new Vector2(560f, 220f));
+            infoBody.lineSpacing = 1.16f;
+
+            rows = list.ToArray();
+
+            Image footerRule = NewImage("FOOTER_RULE", box.transform, new Color(1f, 1f, 1f, 0.14f));
+            Place(footerRule.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 74f), new Vector2(1160f, 2f));
+
+            buildSummary = NewText("BUILD_SUMMARY", box.transform, "", 18, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleLeft, font);
+            Place(buildSummary.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 30f), new Vector2(700f, 30f));
+
+            statusText = NewText("STORE_STATUS", box.transform, "", 18, Color.white, TextAnchor.MiddleRight, font);
+            Place(statusText.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-40f, 30f), new Vector2(620f, 30f));
+
+            panelRoot.gameObject.SetActive(false);
+            return panelRoot;
+        }
+
+        static void BuildStoreColumn(Transform parent, Font font, List<StoreUI.Row> rows,
+            UpgradeSection[] sections, float x, float yStart, float width)
+        {
+            float y = yStart;
+            for (int s = 0; s < sections.Length; s++)
+            {
+                UpgradeSection section = sections[s];
+                Text header = NewText("SECTION_" + section, parent, ScooterUpgrades.SectionLabel(section), 22, Orange, TextAnchor.MiddleLeft, font);
+                Place(header.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(220f, 26f));
+
+                Image rule = NewImage("RULE_" + section, parent, new Color(1f, 1f, 1f, 0.12f));
+                Place(rule.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 140f, y - 12f), new Vector2(width - 140f, 2f));
+
+                y -= 30f;
+                for (int i = 0; i < ScooterUpgrades.Catalogue.Length; i++)
+                {
+                    UpgradeItem item = ScooterUpgrades.Catalogue[i];
+                    if (item.section != section) continue;
+
+                    Image strip = NewImage("ROW_" + item.id, parent, new Color(1f, 1f, 1f, 0.045f));
+                    Place(strip.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(width, 66f));
+
+                    StoreUI.Row row = new StoreUI.Row();
+                    row.id = item.id;
+
+                    row.nameText = NewText("NAME_" + item.id, parent, item.name, 19, Color.white, TextAnchor.MiddleLeft, font);
+                    Place(row.nameText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 12f, y + 2f), new Vector2(284f, 26f));
+                    row.nameText.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+                    row.effectText = NewText("EFFECT_" + item.id, parent, item.EffectLabel, 13, new Color(1f, 0.72f, 0.3f, 0.92f), TextAnchor.MiddleLeft, font);
+                    Place(row.effectText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 12f, y - 26f), new Vector2(410f, 20f));
+
+                    row.priceText = NewText("PRICE_" + item.id, parent, item.PriceLabel, 18, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleRight, font);
+                    Place(row.priceText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 300f, y - 12f), new Vector2(122f, 26f));
+
+                    row.buyButton = MakeButton("BTN_BUY_" + item.id, parent, "BUY", font, 20,
+                        new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 432f, y - 8f), new Vector2(116f, 50f), out Text buyLabel, true);
+                    row.buyLabel = buyLabel;
+                    row.buyImage = row.buyButton.targetGraphic as Image;
+
+                    rows.Add(row);
+                    y -= 72f;
+                }
+                y -= 8f;
+            }
         }
 
         static HudCustomiser.HudItem MakeHudItem(string id, string displayName, RectTransform target)

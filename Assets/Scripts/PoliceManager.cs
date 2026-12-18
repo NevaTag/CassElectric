@@ -45,14 +45,16 @@ namespace CassPrototype
         public float riderHitRadius = 0.8f;
         public LayerMask groundMask = 1;
 
-        static readonly int[][] Spawns =
+        // Spawn corners are stored in world metres and resolved to grid nodes, so adding
+        // rows or columns to CassWorldLayout.RoadX / RoadZ never shifts the fleet.
+        static readonly Vector2[] Spawns =
         {
-            new[] { 5, 4 },   // 42, -10   just east of the spawn junction
-            new[] { 3, 2 },   // -38, -90
-            new[] { 6, 6 },   // 82, 70
-            new[] { 2, 5 },   // -78, 30
-            new[] { 1, 7 },   // -118, 100
-            new[] { 4, 0 }    // 2, -170
+            new Vector2(42f, -10f),    // just east of the spawn junction
+            new Vector2(-38f, -90f),
+            new Vector2(82f, 70f),
+            new Vector2(-78f, 30f),
+            new Vector2(-118f, 100f),
+            new Vector2(2f, -170f)
         };
 
         readonly List<PoliceController> units = new List<PoliceController>();
@@ -127,7 +129,7 @@ namespace CassPrototype
         {
             if (groundProbed) return;
             groundProbed = true;
-            Vector3 origin = new Vector3(CassWorldLayout.RoadX[4], 100f, CassWorldLayout.RoadZ[4]);
+            Vector3 origin = new Vector3(CassWorldLayout.SpawnJunctionX, 100f, CassWorldLayout.SpawnJunctionZ);
             RaycastHit hit;
             if (Physics.Raycast(origin, Vector3.down, out hit, 300f, groundMask, QueryTriggerInteraction.Ignore))
                 groundY = hit.point.y;
@@ -165,10 +167,8 @@ namespace CassPrototype
             int want = Mathf.Clamp(unitCount, 1, Spawns.Length);
             for (int i = 0; i < want; i++)
             {
-                int[] sp = Spawns[i];
-                int ix = sp[0] % CassWorldLayout.RoadX.Length;
-                int iz = sp[1] % CassWorldLayout.RoadZ.Length;
-                int node = CassWorldLayout.NodeId(ix, iz);
+                Vector2 sp = Spawns[i];
+                int node = CassWorldLayout.NearestNodeId(sp.x, sp.y);
                 Vector3 pos = CassWorldLayout.NodeWorld(node);
                 pos.y = groundY;
 

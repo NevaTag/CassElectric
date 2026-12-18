@@ -66,6 +66,7 @@ namespace CassPrototype
         bool vHeld;
         bool altHeld;
         bool dotHeld;
+        bool slashHeld;
         bool aspectOverridden;
 
         void Awake()
@@ -176,6 +177,16 @@ namespace CassPrototype
                 LockCursor(!CursorFree);
             }
             dotHeld = dotNow;
+
+            // "/" is a third free-mouse toggle, same edge rule as ALT and ".".
+            bool slashNow = kb.slashKey.isPressed;
+            if (slashNow && !slashHeld && !PauseMenu.IsPaused && !CassNetworkUI.BlocksGameplay)
+            {
+                CursorFree = !CursorFree;
+                altToggled = true;
+                LockCursor(!CursorFree);
+            }
+            slashHeld = slashNow;
 
             // Room / chat panels and text fields own the keyboard + cursor while open.
             if (CassNetworkUI.BlocksGameplay)

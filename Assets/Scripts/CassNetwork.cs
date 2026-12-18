@@ -49,6 +49,14 @@ namespace CassPrototype
         public const string CloudCashKey = "cash";
         public const string CloudLevelKey = "level";
         public const string CloudXpKey = "xp";
+        // Parts the rider bought in the store, and the last virtual-currency balance
+        // this device pushed, so two devices can never double-count the same cash.
+        public const string CloudUpgradesKey = "upgrades";
+        public const string CloudCashMirrorKey = "cashmirror";
+        // PlayFab virtual currency the wallet mirrors. Create it in
+        // Game Manager > Economy > Currency with exactly this code.
+        public const string CashCurrencyCode = "CASH";
+        public const string CashMirrorPrefKey = "cass.playfab.cashmirror";
 
         // One room member's latest broadcast transform, consumed by the HUD minimap and
         // anything else that needs to know where the other riders are.
@@ -115,6 +123,11 @@ namespace CassPrototype
         public int CloudSaveSuccesses { get; private set; }
         public int CloudSaveFailures { get; private set; }
         public string CloudStatus { get; private set; } = "OFFLINE";
+        // PlayFab CASH virtual-currency mirror state, surfaced by the store panel.
+        public int CashSyncPushes { get; private set; }
+        public int CashSyncFailures { get; private set; }
+        public int LastCashSynced { get; private set; }
+        public string CashSyncStatus { get; private set; } = "OFFLINE";
         public string LastLoginError { get; private set; } = "";
         public bool LoginBlockedByPlayerCreation { get; private set; }
         public bool VoiceMuted { get; private set; }
@@ -163,6 +176,11 @@ namespace CassPrototype
         int pendingCash;
         int pendingLevel;
         float pendingXp;
+        bool cashInFlight;
+        bool cashPending;
+        int pendingCashSync;
+        int cashInFlightValue;
+        bool cashCurrencyMissing;
 
         static readonly RaiseEventOptions OthersOnly = new RaiseEventOptions { Receivers = ReceiverGroup.Others };
 
@@ -527,6 +545,10 @@ namespace CassPrototype
             CloudStatus = "OFFLINE";
             LastLoginError = "";
             LoginBlockedByPlayerCreation = false;
+            cashInFlight = false;
+            cashPending = false;
+            cashCurrencyMissing = false;
+            CashSyncStatus = "OFFLINE";
             RaiseState();
         }
 
@@ -591,6 +613,24 @@ namespace CassPrototype
         {
             CloudLoadSuccesses++;
             Dictionary<string, UserDataRecord> data = result != null ? result.Data : null;
+
+            // Parts and the last pushed currency balance are restored first: a
+            // progress push below may fire immediately when the local save wins,
+            // and it serialises both fields.
+            UserDataRecord extra;
+            if (data != null && data.TryGetValue(CloudCashMirrorKey, out extra) && extra != null &&
+                !string.IsNullOrEmpty(extra.Value))
+            {
+                int mirror;
+                if (int.TryParse(extra.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out mirror))
+                    SetCashMirror(mirror);
+            }
+            if (data != null && data.TryGetValue(CloudUpgradesKey, out extra) && extra != null &&
+                ScooterUpgrades.ImportOwnedCsv(extra.Value))
+            {
+                Debug.Log("[CASS] PlayFab store parts restored: " + extra.Value);
+            }
+
             int level, cash;
             float xp;
             if (TryParseCloudProgress(data, out level, out xp, out cash))
@@ -689,7 +729,9 @@ namespace CassPrototype
                 {
                     { CloudCashKey, Mathf.Max(0, cash).ToString(CultureInfo.InvariantCulture) },
                     { CloudLevelKey, Mathf.Max(1, level).ToString(CultureInfo.InvariantCulture) },
-                    { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) }
+                    { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) },
+                    { CloudUpgradesKey, ScooterUpgrades.ExportOwnedCsv() },
+                    { CloudCashMirrorKey, Mathf.Max(0, PlayerPrefs.GetInt(CashMirrorPrefKey, 0)).ToString(CultureInfo.InvariantCulture) }
                 },
                 Permission = UserDataPermission.Public
             };
@@ -723,6 +765,127 @@ namespace CassPrototype
                 SendCloudSave(pendingCash, pendingLevel, pendingXp);
             }
             RaiseState();
+        }
+
+        // ---------------- PlayFab virtual currency (CASH) ----------------
+
+        // Keeps the PlayFab CASH balance level with the local wallet. PlayFab only
+        // lets a client add or subtract, so the device stores the balance it last
+        // pushed and sends the difference on every save.
+        public bool SyncCash(int cash)
+        {
+            if (!IsPlayFabLoggedIn || cashCurrencyMissing) return false;
+            int target = Mathf.Max(0, cash);
+            if (cashInFlight)
+            {
+                cashPending = true;
+                pendingCashSync = target;
+                return true;
+            }
+
+            int mirror = PlayerPrefs.GetInt(CashMirrorPrefKey, 0);
+            int delta = target - mirror;
+            if (delta == 0) return false;
+
+            cashInFlight = true;
+            cashInFlightValue = target;
+            CashSyncPushes++;
+            CashSyncStatus = "SYNCING";
+            if (delta > 0)
+            {
+                AddUserVirtualCurrencyRequest request = new AddUserVirtualCurrencyRequest
+                {
+                    Amount = delta,
+                    VirtualCurrency = CashCurrencyCode
+                };
+                PlayFabClientAPI.AddUserVirtualCurrency(request, OnCashSyncSuccess, OnCashSyncError);
+            }
+            else
+            {
+                SubtractUserVirtualCurrencyRequest request = new SubtractUserVirtualCurrencyRequest
+                {
+                    Amount = -delta,
+                    VirtualCurrency = CashCurrencyCode
+                };
+                PlayFabClientAPI.SubtractUserVirtualCurrency(request, OnCashSyncSuccess, OnCashSyncError);
+            }
+            return true;
+        }
+
+        void OnCashSyncSuccess(ModifyUserVirtualCurrencyResult result)
+        {
+            cashInFlight = false;
+            int balance = result != null ? result.Balance : cashInFlightValue;
+            SetCashMirror(balance);
+            LastCashSynced = cashInFlightValue;
+            CashSyncStatus = "CURRENCY SYNCED";
+            Debug.Log("[CASS] PlayFab " + CashCurrencyCode + " synced balance=" + balance);
+            // Mirror the new balance up to user data now, so a second device (or a
+            // reinstall) computes its next delta from the currency balance PlayFab
+            // actually holds instead of double-counting this one.
+            if (IsPlayFabLoggedIn)
+            {
+                UpdateUserDataRequest mirrorRequest = new UpdateUserDataRequest
+                {
+                    Data = new Dictionary<string, string>
+                    {
+                        { CloudCashMirrorKey, Mathf.Max(0, balance).ToString(CultureInfo.InvariantCulture) }
+                    },
+                    Permission = UserDataPermission.Public
+                };
+                PlayFabClientAPI.UpdateUserData(mirrorRequest, OnCashMirrorSaved, OnCashMirrorSaveError);
+            }
+            if (cashPending)
+            {
+                cashPending = false;
+                SyncCash(pendingCashSync);
+            }
+            RaiseState();
+        }
+
+        void OnCashMirrorSaved(UpdateUserDataResult result)
+        {
+        }
+
+        void OnCashMirrorSaveError(PlayFabError error)
+        {
+            Debug.LogWarning("[CASS] PlayFab cash mirror save failed: " +
+                             (error != null ? error.GenerateErrorReport() : "unknown error"));
+        }
+
+        void OnCashSyncError(PlayFabError error)
+        {
+            cashInFlight = false;
+            CashSyncFailures++;
+            bool missing = error != null &&
+                (error.Error == PlayFabErrorCode.InvalidVirtualCurrency ||
+                 error.Error == PlayFabErrorCode.InvalidCurrencyCode ||
+                 error.Error == PlayFabErrorCode.InvalidVirtualCurrencyCode);
+            if (missing)
+            {
+                cashCurrencyMissing = true;
+                CashSyncStatus = "CURRENCY MISSING";
+                AddSystemLine("PLAYFAB CURRENCY " + CashCurrencyCode +
+                              " NOT FOUND - CREATE IT IN GAME MANAGER > ECONOMY > CURRENCY");
+            }
+            else
+            {
+                CashSyncStatus = "CURRENCY SAVE FAILED";
+            }
+            Debug.LogWarning("[CASS] PlayFab " + CashCurrencyCode + " sync failed: " +
+                             (error != null ? error.GenerateErrorReport() : "unknown error"));
+            if (cashPending)
+            {
+                cashPending = false;
+                SyncCash(pendingCashSync);
+            }
+            RaiseState();
+        }
+
+        void SetCashMirror(int value)
+        {
+            PlayerPrefs.SetInt(CashMirrorPrefKey, Mathf.Max(0, value));
+            PlayerPrefs.Save();
         }
 
         void ConnectPhoton()
