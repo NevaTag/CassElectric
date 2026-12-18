@@ -211,6 +211,58 @@ namespace CassPrototype.EditorTools
                       " bridgeBounds=" + bridgeMesh.bounds.size.ToString("0"));
         }
 
+        // Rebuilds only the BUILDINGS mesh. Used after the spawn house claims its
+        // block: the merged towers for that block have to come out of the baked mesh,
+        // and re-running Build() would rewrite every other map mesh for no reason.
+        public static void RebuildBuildings()
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (scene.path != ScenePath)
+                scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            if (!scene.IsValid()) throw new Exception("SampleScene not found: " + ScenePath);
+
+            GameObject map = FindRoot(scene, "Map");
+            if (map == null) throw new Exception("Map root object missing from SampleScene.");
+            Transform mapT = map.transform;
+            Transform cube = mapT.Find("Cube");
+            if (cube == null) throw new Exception("Map/Cube ground missing.");
+
+            float groundW = CassWorldLayout.GroundXMax - CassWorldLayout.GroundXMin;
+            float groundD = CassWorldLayout.GroundZMax - CassWorldLayout.GroundZMin;
+            float cubeY = cube.localScale.y;
+            float groundY = mapT.position.y + cube.localPosition.y + cubeY * 0.5f;
+            Bounds gb = new Bounds(
+                new Vector3((CassWorldLayout.GroundXMin + CassWorldLayout.GroundXMax) * 0.5f, groundY - cubeY * 0.5f,
+                    (CassWorldLayout.GroundZMin + CassWorldLayout.GroundZMax) * 0.5f),
+                new Vector3(groundW, cubeY, groundD));
+            Physics.SyncTransforms();
+
+            houseCount = 0; buildingCount = 0;
+            MeshData buildings = new MeshData(BldSubs, mapT.position);
+            MeshData housesScratch = new MeshData(HseSubs, mapT.position);
+            BuildBlocksAndBuildings(buildings, housesScratch, groundY, gb);
+
+            Material[] walls = new Material[WallSubCount];
+            for (int i = 0; i < WallSubCount; i++) walls[i] = MakeMat(WallMatNames[i], WallColours[i], 0.15f, false, Color.black);
+            Material[] bldMats = new Material[BldSubs];
+            for (int i = 0; i < WallSubCount; i++) bldMats[i] = walls[i];
+            bldMats[BldRoof] = MakeMat("ENV_ROOF", new Color(0.16f, 0.17f, 0.19f), 0.20f, false, Color.black);
+            bldMats[BldWindow] = MakeMat("ENV_WINDOW", new Color(0.05f, 0.08f, 0.13f), 0.88f, true, new Color(1.0f, 0.78f, 0.45f) * 0.55f);
+            bldMats[BldDoor] = MakeMat("ENV_DOOR", new Color(0.22f, 0.14f, 0.09f), 0.30f, false, Color.black);
+
+            Mesh bldMesh = SaveMesh(MeshFolder + "/BUILDINGS.asset", buildings.ToMesh("BUILDINGS"));
+
+            Transform old = mapT.Find("BUILDINGS");
+            if (old != null) UnityEngine.Object.DestroyImmediate(old.gameObject);
+            MakeMeshObject(mapT, "BUILDINGS", bldMesh, bldMats, true);
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[CASS] BUILDINGS REBUILT buildings=" + buildingCount +
+                      " mesh(v=" + bldMesh.vertexCount + ",t=" + bldMesh.triangles.Length / 3 + ")");
+        }
+
         // ---------------- roads + markings ----------------
 
         static void BuildRoads(MeshData m, float groundY)
@@ -664,6 +716,8 @@ namespace CassPrototype.EditorTools
                 float bz0 = RoadZ[j] + RoadHalf, bz1 = RoadZ[j + 1] - RoadHalf;
                 float ix0 = bx0 + SidewalkW, ix1 = bx1 - SidewalkW;
                 float iz0 = bz0 + SidewalkW, iz1 = bz1 - SidewalkW;
+                // The spawn house owns its block; generated towers would sit inside it.
+                if (CassSpawnLayout.IsSpawnBlock(bx0, bx1, bz0, bz1)) continue;
                 bool city = CassWorldLayout.IsCityBlock(bx0, bx1, bz0, bz1);
 
                 if (city)
@@ -1012,13 +1066,13 @@ namespace CassPrototype.EditorTools
             Shader sh = Shader.Find("Universal Render Pipeline/Lit");
             if (sh == null) sh = Shader.Find("Standard");
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null)
-            {
-                mat = new Material(sh);
-                mat.name = name;
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            else if (mat.shader != sh) mat.shader = sh;
+            // Existing material assets are authored content: a rebuild must never
+            // overwrite a tuned colour or smoothness the user set in the inspector.
+            if (mat != null) return mat;
+
+            mat = new Material(sh);
+            mat.name = name;
+            AssetDatabase.CreateAsset(mat, path);
 
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
             mat.color = baseCol;

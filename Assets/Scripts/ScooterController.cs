@@ -212,6 +212,59 @@ namespace CassPrototype
             wheelieRate = 0f;
         }
 
+        // Hard placement used by the garage spawner and the smoke test. Everything the
+        // controller owns is reset, so a warp never leaves a stale crash or wheelie
+        // state driving the scooter away from the bay it was just put in.
+        public void WarpTo(Vector3 groundPoint, float yawDegrees)
+        {
+            yaw = yawDegrees;
+            groundPos = groundPoint;
+            transform.position = groundPos + Vector3.up * rideHeight;
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            SpeedMps = 0f;
+            steerInput = 0f;
+            steerVisual = 0f;
+            wheelieDeg = 0f;
+            wheelieRate = 0f;
+            leanRoll = 0f;
+            verticalVelocity = 0f;
+            grounded = false;
+            loopout = false;
+            lockout = false;
+            wheelieAnnounced = false;
+            wheelieLatched = false;
+            crashed = false;
+            recovering = false;
+            crashTimer = 0f;
+            recoverTimer = 0f;
+            crashRoll = 0f;
+            crashRollVel = 0f;
+            crashPitch = 0f;
+            crashPitchVel = 0f;
+            crashLateral = 0f;
+            crashBounce = 0f;
+            crashBounceVel = 0f;
+            crashYawRate = 0f;
+            crashImpact = 0f;
+            airborne = false;
+            airTime = 0f;
+            landCompress = 0f;
+            policeHold = false;
+            remountRequested = false;
+            trick1Held = false;
+            trick2Held = false;
+            feetSwapHeld = false;
+            trick4Held = false;
+
+            if (rig != null)
+            {
+                rig.ResetStunts();
+                rig.Crashed = false;
+                rig.Mounted = IsMounted;
+            }
+        }
+
         void Update()
         {
             float dt = Time.deltaTime;

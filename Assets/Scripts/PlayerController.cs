@@ -74,6 +74,35 @@ namespace CassPrototype
             yaw = transform.eulerAngles.y;
         }
 
+        // Hard placement used by the house spawner: the rider is put on their feet at
+        // the given point, any mount is cleared, and the look state is centred so the
+        // camera starts facing the room instead of inheriting the old scene heading.
+        public void WarpTo(Vector3 position, float yawDegrees)
+        {
+            IsMounted = false;
+            transform.SetParent(null, true);
+            transform.position = position;
+            yaw = yawDegrees;
+            pitch = 0f;
+            lookYaw = 0f;
+            lookIdle = 0f;
+            verticalVel = -2f;
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            if (cameraTransform != null) cameraTransform.localRotation = Quaternion.identity;
+            if (cc != null) cc.enabled = true;
+
+            if (scooter != null)
+            {
+                scooter.IsMounted = false;
+            }
+            if (rig != null)
+            {
+                rig.ResetStunts();
+                rig.Crashed = false;
+                rig.Mounted = false;
+            }
+        }
+
         void Start()
         {
             ApplyHeight();

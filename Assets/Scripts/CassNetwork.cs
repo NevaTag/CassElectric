@@ -43,6 +43,7 @@ namespace CassPrototype
         const string RandomRoomProperty = "rc";
         const byte ChatEventCode = 42;
         public const byte PositionEventCode = 43;
+        public const byte ScooterEventCode = 44;
         public const string CustomIdPrefKey = "cass.playfab.customid";
         public const string PlayFabIdPrefKey = "cass.playfab.id";
         public const string CloudCashKey = "cash";
@@ -57,6 +58,21 @@ namespace CassPrototype
             public string NickName;
             public Vector3 Position;
             public float Yaw;
+            public float LastSeen;
+        }
+
+        // One room member's scooter + rider state. The bay index is derived from the
+        // Photon actor number, so it is authoritative without a handshake: the server
+        // issues actor numbers and every client lands on the same bay for the same
+        // player. Consumed by CassScooterSpawner to drive the remote proxies.
+        public struct RemoteScooterInfo
+        {
+            public int ActorNumber;
+            public int Slot;
+            public Vector3 ScooterPosition;
+            public float ScooterYaw;
+            public Vector3 PlayerPosition;
+            public float PlayerYaw;
             public float LastSeen;
         }
 
@@ -83,6 +99,7 @@ namespace CassPrototype
         [Tooltip("Position broadcasts per second while in a room.")]
         public float positionSendHz = 10f;
         public readonly List<RemotePlayerInfo> RemotePlayers = new List<RemotePlayerInfo>();
+        public readonly List<RemoteScooterInfo> RemoteScooters = new List<RemoteScooterInfo>();
 
         public bool IsPhotonConfigured { get { return IsRealId(photonAppId); } }
         public bool IsPlayFabConfigured { get { return IsRealId(playFabTitleId); } }
@@ -175,6 +192,7 @@ namespace CassPrototype
             UnregisterCallbacks();
             if (voiceRecorder != null) voiceRecorder.TransmitEnabled = false;
             RemotePlayers.Clear();
+            RemoteScooters.Clear();
         }
 
         void Update()
@@ -182,6 +200,7 @@ namespace CassPrototype
             if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
             {
                 if (RemotePlayers.Count > 0) RemotePlayers.Clear();
+                if (RemoteScooters.Count > 0) RemoteScooters.Clear();
                 positionSendTimer = 0f;
                 return;
             }
@@ -229,6 +248,85 @@ namespace CassPrototype
             {
                 // Socket dropped between the InRoom check and the send; next Update retries.
             }
+        }
+
+        // Rider + scooter transform in one event. object[] keeps the payload small:
+        // 8 floats, unreliable, 10 Hz - the proxies interpolate by snapping, which is
+        // invisible at this rate for an arcade prototype.
+        public bool SendScooterState(int slot, Vector3 scooterPos, float scooterYaw, Vector3 playerPos, float playerYaw)
+        {
+            if (!PhotonNetwork.InRoom || PhotonNetwork.LocalPlayer == null) return false;
+            object[] payload =
+            {
+                slot,
+                scooterPos.x, scooterPos.y, scooterPos.z, scooterYaw,
+                playerPos.x, playerPos.y, playerPos.z, playerYaw
+            };
+            try
+            {
+                return PhotonNetwork.RaiseEvent(ScooterEventCode, payload, OthersOnly, SendOptions.SendUnreliable);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        void HandleScooterEvent(int sender, object customData)
+        {
+            object[] data = customData as object[];
+            if (data == null || data.Length < 9 || sender <= 0) return;
+            if (PhotonNetwork.LocalPlayer != null && sender == PhotonNetwork.LocalPlayer.ActorNumber) return;
+
+            int slot;
+            float sx, sy, sz, syaw, px, py, pz, pyaw;
+            if (!TryInt(data[0], out slot)) return;
+            if (!TryFloat(data[1], out sx) || !TryFloat(data[2], out sy) || !TryFloat(data[3], out sz) || !TryFloat(data[4], out syaw)) return;
+            if (!TryFloat(data[5], out px) || !TryFloat(data[6], out py) || !TryFloat(data[7], out pz) || !TryFloat(data[8], out pyaw)) return;
+            if (!Finite(sx) || !Finite(sy) || !Finite(sz) || !Finite(syaw) ||
+                !Finite(px) || !Finite(py) || !Finite(pz) || !Finite(pyaw)) return;
+
+            float now = Time.unscaledTime;
+            for (int i = 0; i < RemoteScooters.Count; i++)
+            {
+                if (RemoteScooters[i].ActorNumber != sender) continue;
+                RemoteScooterInfo r = RemoteScooters[i];
+                r.Slot = slot;
+                r.ScooterPosition = new Vector3(sx, sy, sz);
+                r.ScooterYaw = syaw;
+                r.PlayerPosition = new Vector3(px, py, pz);
+                r.PlayerYaw = pyaw;
+                r.LastSeen = now;
+                RemoteScooters[i] = r;
+                return;
+            }
+
+            RemoteScooters.Add(new RemoteScooterInfo
+            {
+                ActorNumber = sender,
+                Slot = slot,
+                ScooterPosition = new Vector3(sx, sy, sz),
+                ScooterYaw = syaw,
+                PlayerPosition = new Vector3(px, py, pz),
+                PlayerYaw = pyaw,
+                LastSeen = now
+            });
+        }
+
+        static bool Finite(float v)
+        {
+            return !float.IsNaN(v) && !float.IsInfinity(v);
+        }
+
+        static bool TryInt(object raw, out int value)
+        {
+            value = 0;
+            if (raw == null) return false;
+            if (raw is int) { value = (int)raw; return true; }
+            if (raw is short) { value = (short)raw; return true; }
+            if (raw is byte) { value = (byte)raw; return true; }
+            try { value = Convert.ToInt32(raw); return true; }
+            catch (Exception) { return false; }
         }
 
         void RemoveRemotePlayer(int actorNumber)
@@ -1022,6 +1120,7 @@ namespace CassPrototype
             connecting = false;
             AttachVoiceRecorder();
             RemotePlayers.Clear();
+            RemoteScooters.Clear();
             positionSendTimer = 0f;
             pruneTimer = 0f;
             string code = RoomCode;
@@ -1049,6 +1148,7 @@ namespace CassPrototype
         public void OnLeftRoom()
         {
             RemotePlayers.Clear();
+            RemoteScooters.Clear();
             AddSystemLine("LEFT ROOM");
             if (pendingRoom != null || pendingRandom)
             {
@@ -1086,6 +1186,11 @@ namespace CassPrototype
             if (photonEvent.Code == PositionEventCode)
             {
                 HandlePositionEvent(photonEvent.Sender, photonEvent.CustomData as IDictionary);
+                return;
+            }
+            if (photonEvent.Code == ScooterEventCode)
+            {
+                HandleScooterEvent(photonEvent.Sender, photonEvent.CustomData);
                 return;
             }
             if (photonEvent.Code != ChatEventCode) return;

@@ -48,6 +48,20 @@ namespace CassPrototype
 
         Camera cam;
 
+        // The sky dome groups were authored by hand and the dome only frames the map
+        // when the LightingOptions root keeps this exact transform. Pinning it in code
+        // means a scene save, a rebuild or a stray drag in the editor can never shrink
+        // the sky back to unit scale.
+        public static readonly Vector3 AuthoredSkyboxPosition = new Vector3(48f, -3.838f, -1.5457f);
+        public static readonly Vector3 AuthoredSkyboxScale = new Vector3(1.6364f, 1.6364f, 1.6364f);
+
+        void Awake()
+        {
+            transform.localPosition = AuthoredSkyboxPosition;
+            transform.localRotation = Quaternion.identity;
+            transform.localScale = AuthoredSkyboxScale;
+        }
+
         void OnEnable() { GameSettings.Changed += ApplyCurrent; }
         void OnDisable() { GameSettings.Changed -= ApplyCurrent; }
         void Start() { ApplyCurrent(); }

@@ -30,11 +30,12 @@ namespace CassPrototype.EditorTools
         static PlayerRig rig; static GameAudio audio; static int StepDebug;
         static CassNetwork net; static CassNetworkUI netUi; static ScooterCustomise custom;
         static CassMinimap mini;
+        static CassScooterSpawner spawner;
         static HudCustomiser hudCustom;
         static PoliceManager police;
         static GameObject[] envRoots;
 
-        static MethodInfo pcUpdate, scUpdate, rigUpdate, hudUpdate, toggleMount, scToggleTrick, scAwardTrick, audioUpdate, textUpdate, miniUpdate, netUpdate, netHandlePosition, hudCustomUpdate;
+        static MethodInfo pcUpdate, scUpdate, rigUpdate, hudUpdate, toggleMount, scToggleTrick, scAwardTrick, audioUpdate, textUpdate, miniUpdate, netUpdate, netHandlePosition, hudCustomUpdate, spawnerSync;
 
         public static void Run()
         {
@@ -165,6 +166,8 @@ namespace CassPrototype.EditorTools
                 netUpdate = typeof(CassNetwork).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
                 netHandlePosition = typeof(CassNetwork).GetMethod("HandlePositionEvent", BindingFlags.NonPublic | BindingFlags.Instance);
                 hudCustomUpdate = typeof(HudCustomiser).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                spawner = Object.FindFirstObjectByType<CassScooterSpawner>();
+                spawnerSync = typeof(CassScooterSpawner).GetMethod("SyncFromNetwork", BindingFlags.NonPublic | BindingFlags.Instance);
                 kb = InputSystem.AddDevice<Keyboard>("TestKeyboard");
                 mouse = InputSystem.AddDevice<Mouse>("TestMouse");
                 // clean economy for deterministic numbers
@@ -253,6 +256,10 @@ namespace CassPrototype.EditorTools
 
 
             // ---- mount (E path calls ToggleMount) ----
+            // Rider spawns inside the house, G4 sits in garage bay 0: walk up to it first.
+            pc.transform.position = sc.transform.position + new Vector3(1.5f, 0.08f, 0f);
+            Physics.SyncTransforms();
+            Step(2, new KeyboardState());
             Invoke(toggleMount, pc);
             Step(2, new KeyboardState());
             Check(pc.IsMounted && pc.transform.parent == sc.rideAnchor, "E mounts player onto RIDE_ANCHOR parent=" + (pc.transform.parent != null ? pc.transform.parent.name : "null"));
@@ -364,7 +371,7 @@ namespace CassPrototype.EditorTools
             Check(Mathf.Abs(rig.DeckFootTarget.y - (pc.transform.position.y + 0.0345f)) < 0.02f &&
                   Mathf.Abs(rig.RestFootTarget.y - (pc.transform.position.y + 0.1655f)) < 0.02f,
                 "deck target y=" + rig.DeckFootTarget.y.ToString("0.000") + " rest target y=" + rig.RestFootTarget.y.ToString("0.000") + " rootY=" + pc.transform.position.y.ToString("0.000"));
-            Check(Mathf.Abs(rig.RearFootWorld.x - 2.070f) < 0.03f, "rear foot centred on the foot rest x=" + rig.RearFootWorld.x.ToString("0.000"));
+            Check(Mathf.Abs(rig.RearFootWorld.x - sc.transform.position.x) < 0.03f, "rear foot centred on the foot rest x=" + rig.RearFootWorld.x.ToString("0.000") + " scooterX=" + sc.transform.position.x.ToString("0.000"));
 
             // ---- accelerate + wheelie ----
             // Default drive is 40 (slower than the 70 stock), so give the scooter
@@ -763,7 +770,7 @@ namespace CassPrototype.EditorTools
 
             // ---- dismount ----
             // Smoke driving wanders far across the map; reset the scooter to spawn ground first.
-            Vector3 spawnGround = new Vector3(2.070f, 0.031f, -3.135f);
+            Vector3 spawnGround = CassSpawnLayout.GarageSlotGround(0);
             SetField(sc, "groundPos", spawnGround);
             SetField(sc, "yaw", 180f);
             SetField(sc, "steerInput", 0f);
@@ -832,8 +839,9 @@ namespace CassPrototype.EditorTools
             Step(30, new KeyboardState(Key.W, Key.LeftShift));
             float ran = Vector3.Distance(new Vector3(r0.x, 0, r0.z), new Vector3(pc.transform.position.x, 0, pc.transform.position.z));
             Check(ran > moved * 30f / 45f + 0.2f, "Shift runs faster than walking ran=" + ran.ToString("0.00") + "m vs walk=" + (moved * 30f / 45f).ToString("0.00") + "m over 0.5s");
-            // Put the tester back beside the spawn mark (clear of the spawn raycast and the map dots).
-            pc.transform.position = new Vector3(2.07f, p0.y, p0.z - 3.15f);
+            // Put the tester back beside the spawn bay (clear of the spawn raycast and the map dots).
+            Vector3 homeBay = CassSpawnLayout.GarageSlotGround(0);
+            pc.transform.position = new Vector3(homeBay.x, p0.y, homeBay.z - 3.15f);
             Physics.SyncTransforms();
             Step(2, new KeyboardState());
             // ---- player height setting ----
@@ -874,6 +882,10 @@ namespace CassPrototype.EditorTools
             Check(lc.dayGroup.activeSelf && !lc.nightGroup.activeSelf && !lc.winterGroup.activeSelf, "DAY toggles SkyLight group");
             Light daySun = lc.dayGroup.GetComponentInChildren<Light>(true);
             Check(RenderSettings.sun == daySun, "DAY uses its own directional sun=" + (RenderSettings.sun != null ? RenderSettings.sun.name : "null"));
+            Check(Vector3.Distance(lc.transform.position, new Vector3(48f, -3.838f, -1.5457f)) < 0.001f &&
+                  Vector3.Distance(lc.transform.localScale, Vector3.one * 1.6364f) < 0.001f &&
+                  Quaternion.Angle(lc.transform.rotation, Quaternion.identity) < 0.01f,
+                "skybox keeps the authored transform pos=" + lc.transform.position.ToString("0.####") + " scale=" + lc.transform.localScale.ToString("0.####"));
 
             // ---- pause menu + slider labels ----
             Transform pausePanelT = pause.menuRoot.transform.Find("PANEL");
@@ -2060,15 +2072,16 @@ namespace CassPrototype.EditorTools
                     "MINIMAP draws offroad hillshade low=" + offLowCol + " high=" + offHighCol);
 
                 // Remote player event -> stored -> marker stamped at the right spot.
+                // Stamped away from the house so the local rider's marker can't overlap it.
                 Hashtable posData = new Hashtable();
-                posData["x"] = 12f; posData["y"] = 0.21f; posData["z"] = -6f; posData["yaw"] = 45f;
+                posData["x"] = 60f; posData["y"] = 0.21f; posData["z"] = 40f; posData["yaw"] = 45f;
                 InvokeArgs(netHandlePosition, net, 77, posData);
-                Check(net.RemotePlayers.Count == 1 && Vector3.Distance(net.RemotePlayers[0].Position, new Vector3(12f, 0.21f, -6f)) < 0.001f &&
+                Check(net.RemotePlayers.Count == 1 && Vector3.Distance(net.RemotePlayers[0].Position, new Vector3(60f, 0.21f, 40f)) < 0.001f &&
                       net.RemotePlayers[0].ActorNumber == 77,
                     "CassNetwork stores remote rider from position event actor=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].ActorNumber.ToString() : "none") +
                     " nick=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].NickName : "-"));
                 mini.Redraw();
-                Color32 rpCol = Texel(mini.MapTexture, mini.WorldToTexture(12f, -6f));
+                Color32 rpCol = Texel(mini.MapTexture, mini.WorldToTexture(60f, 40f));
                 Check(mini.RemoteMarkerCount == 1 && mini.TotalPlayers == 2 && mini.footerText.text == "PLAYERS: 2",
                     "MINIMAP shows 1 other player footer=" + mini.footerText.text + " total=" + mini.TotalPlayers);
                 Check(rpCol.b > 220 && rpCol.g > 180 && rpCol.r < 140, "MINIMAP remote marker drawn at its world position colour=" + rpCol);
@@ -2156,6 +2169,133 @@ namespace CassPrototype.EditorTools
                 Debug.Log("[SMOKE] env log: houses verts=" + housesMf.sharedMesh.vertexCount + " tris=" + housesMf.sharedMesh.triangles.Length / 3 +
                           " buildings verts=" + bldMf.sharedMesh.vertexCount + " tris=" + bldMf.sharedMesh.triangles.Length / 3 +
                           " roadBounds=" + roadsMf.sharedMesh.bounds.size.ToString("0"));
+            }
+
+            // ---- spawn house + garage + per-player scooter spawner ----
+            Transform tSpawn = mapT != null ? mapT.Find("SPAWN_HOUSE") : null;
+            Check(tSpawn != null && tSpawn.GetComponentsInChildren<Renderer>(true).Length > 100 &&
+                  tSpawn.GetComponentsInChildren<Collider>(true).Length > 60,
+                "SPAWN_HOUSE under Map with shell, garage, interior renderers=" +
+                (tSpawn != null ? tSpawn.GetComponentsInChildren<Renderer>(true).Length : 0) +
+                " colliders=" + (tSpawn != null ? tSpawn.GetComponentsInChildren<Collider>(true).Length : 0));
+            if (tSpawn != null)
+            {
+                string[] required =
+                {
+                    "SHELL_FLOOR", "INT_BED_FRAME", "INT_BED_MATTRESS", "INT_TV_SCREEN", "INT_TABLE_TOP",
+                    "INT_SOFA_BASE", "INT_KITCHEN_TOP", "SHELL_DOOR_PANEL", "GARAGE_FLOOR", "GARAGE_ROOF"
+                };
+                int missing = 0;
+                foreach (string n in required) if (tSpawn.Find(n) == null) { missing++; Debug.Log("[SMOKE] spawn house missing " + n); }
+                Check(missing == 0, "spawn house has bed, TV, table, sofa, kitchen, front door, garage floor + roof missing=" + missing);
+
+                // The spawn block's generated towers were removed, so no BUILDINGS
+                // vertex sits inside the lot.
+                int bldVertsInLot = 0;
+                MeshFilter bldCheckMf = tBld != null ? tBld.GetComponent<MeshFilter>() : null;
+                if (bldCheckMf != null && bldCheckMf.sharedMesh != null)
+                {
+                    Vector3[] verts = bldCheckMf.sharedMesh.vertices;
+                    Matrix4x4 m = tBld.localToWorldMatrix;
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        Vector3 w = m.MultiplyPoint3x4(verts[i]);
+                        if (w.x > CassSpawnLayout.BlockMinX + 0.5f && w.x < CassSpawnLayout.BlockMaxX - 0.5f &&
+                            w.z > CassSpawnLayout.BlockMinZ + 0.5f && w.z < CassSpawnLayout.BlockMaxZ - 0.5f && w.y > 1.0f)
+                            bldVertsInLot++;
+                    }
+                }
+                Check(bldVertsInLot == 0, "no generated towers inside the spawn house block verts=" + bldVertsInLot);
+
+                // Every bay sits on the garage slab with room for a scooter + rider.
+                int bayBad = 0;
+                for (int i = 0; i < CassSpawnLayout.GarageSlotCount; i++)
+                {
+                    Vector3 bay = CassSpawnLayout.GarageSlotGround(i);
+                    RaycastHit floorHit;
+                    bool hitFloor = Physics.Raycast(bay + Vector3.up * 1.5f, Vector3.down, out floorHit, 4f, ~0, QueryTriggerInteraction.Ignore);
+                    if (!hitFloor || floorHit.collider.gameObject.name != "GARAGE_FLOOR") { bayBad++; Debug.Log("[SMOKE] bay " + i + " floor hit=" + (hitFloor ? floorHit.collider.name : "none")); continue; }
+                    if (Physics.CheckCapsule(bay + Vector3.up * 0.45f, bay + Vector3.up * 1.80f, 0.34f, ~0, QueryTriggerInteraction.Ignore)) { bayBad++; Debug.Log("[SMOKE] bay " + i + " blocked"); }
+                }
+                Check(bayBad == 0, "all " + CassSpawnLayout.GarageSlotCount + " garage bays sit on GARAGE_FLOOR and are clear bad=" + bayBad);
+
+                // Rider spawns inside the house; front doorway passable.
+                float gySpawn = ClassGroundY(mapT);
+                int spawnBad = 0;
+                for (int i = 0; i < CassSpawnLayout.GarageSlotCount; i++)
+                {
+                    Vector3 p = CassSpawnLayout.PlayerSpawnFor(i);
+                    if (p.x < CassSpawnLayout.HouseMinX + 0.4f || p.x > CassSpawnLayout.HouseMaxX - 0.4f ||
+                        p.z < CassSpawnLayout.HouseMinZ + 0.4f || p.z > CassSpawnLayout.PartitionZ - 0.4f) spawnBad++;
+                    if (i > 0 && Physics.CheckCapsule(p + Vector3.up * 0.25f, p + Vector3.up * 1.55f, 0.28f, ~0, QueryTriggerInteraction.Ignore))
+                    {
+                        spawnBad++;
+                        Collider[] hits = Physics.OverlapCapsule(p + Vector3.up * 0.25f, p + Vector3.up * 1.55f, 0.28f, ~0, QueryTriggerInteraction.Ignore);
+                        foreach (Collider h in hits) Debug.Log("[SMOKE] spawn " + i + " blocked by " + h.name);
+                    }
+                }
+                Check(spawnBad == 0, "rider spawns inside the house, spaced and clear bad=" + spawnBad);
+                Collider[] doorHits = Physics.OverlapCapsule(new Vector3(23.7f, gySpawn + 0.46f, CassSpawnLayout.HouseMinZ), new Vector3(23.7f, gySpawn + 1.65f, CassSpawnLayout.HouseMinZ), 0.28f, ~0, QueryTriggerInteraction.Ignore);
+                bool doorClear = doorHits.Length == 0;
+                if (!doorClear) foreach (Collider h in doorHits) Debug.Log("[SMOKE] door blocked by " + h.name + " at " + h.transform.position.ToString("0.00"));
+                Check(doorClear, "front doorway is open to walk through");
+                Check(Mathf.Abs(gySpawn - CassSpawnLayout.GroundY) < 0.01f, "house ground matches CassSpawnLayout.GroundY=" + CassSpawnLayout.GroundY.ToString("0.0000") + " scene=" + gySpawn.ToString("0.0000"));
+
+                // Spawner: unique bay per server actor, local spawn honours the layout.
+                Check(spawner != null && spawnerSync != null, "CassScooterSpawner wired in scene");
+                if (spawner != null)
+                {
+                    bool[] used = new bool[CassSpawnLayout.GarageSlotCount];
+                    bool unique = true;
+                    for (int actor = 1; actor <= CassSpawnLayout.GarageSlotCount; actor++)
+                    {
+                        int slot = CassSpawnLayout.SlotForActor(actor);
+                        if (slot < 0 || slot >= used.Length || used[slot]) unique = false;
+                        else used[slot] = true;
+                    }
+                    Check(unique, "SlotForActor maps actors 1..8 to distinct bays");
+
+                    spawner.ApplySpawn();
+                    Vector3 bay0 = CassSpawnLayout.GarageSlotGround(0);
+                    Vector3 wantScooter = bay0 + Vector3.up * sc.rideHeight;
+                    Check(Vector3.Distance(sc.transform.position, wantScooter) < 0.05f &&
+                          Mathf.Abs(Mathf.DeltaAngle(sc.transform.eulerAngles.y, CassSpawnLayout.GarageSlotYaw)) < 0.5f,
+                        "local G4 warped into garage bay 0 pos=" + sc.transform.position.ToString("0.00"));
+                    Check(Vector3.Distance(pc.transform.position, CassSpawnLayout.PlayerSpawnFor(0)) < 0.05f && !pc.IsMounted,
+                        "local rider warped to house spawn pos=" + pc.transform.position.ToString("0.00"));
+                }
+
+                // Remote scooter+player event builds a stripped proxy in the sender's bay.
+                if (spawner != null && spawnerSync != null)
+                {
+                    Vector3 remoteBay = CassSpawnLayout.GarageSlotGround(CassSpawnLayout.SlotForActor(5));
+                    net.RemoteScooters.Add(new CassNetwork.RemoteScooterInfo
+                    {
+                        ActorNumber = 5,
+                        Slot = CassSpawnLayout.SlotForActor(5),
+                        ScooterPosition = remoteBay + Vector3.up * 0.4f,
+                        ScooterYaw = 180f,
+                        PlayerPosition = CassSpawnLayout.PlayerSpawnFor(CassSpawnLayout.SlotForActor(5)),
+                        PlayerYaw = 0f,
+                        LastSeen = Time.unscaledTime
+                    });
+                    Invoke(spawnerSync, spawner);
+                    Transform remoteRoot = spawner.RemoteRoot;
+                    Transform rScooter = remoteRoot != null ? remoteRoot.Find("REMOTE_SCOOTER_5") : null;
+                    Transform rRider = remoteRoot != null ? remoteRoot.Find("REMOTE_RIDER_5") : null;
+                    Check(spawner.RemoteCount == 1 && rScooter != null && rRider != null,
+                        "remote actor 5 gets a scooter + rider proxy count=" + spawner.RemoteCount);
+                    Check(rScooter != null && Vector3.Distance(rScooter.position, remoteBay + Vector3.up * 0.4f) < 0.05f &&
+                          rScooter.GetComponentsInChildren<Collider>(true).Length == 0 &&
+                          rScooter.GetComponentsInChildren<MonoBehaviour>(true).Length == 0 && rScooter.childCount > 0,
+                        "remote scooter proxy sits in bay, clones scooter parts, and has no physics");
+                    Check(rRider != null && rRider.GetComponentsInChildren<Collider>(true).Length == 0,
+                        "remote rider proxy has no collider");
+
+                    net.RemoteScooters.Clear();
+                    Invoke(spawnerSync, spawner);
+                    Check(spawner.RemoteCount == 0, "stale remote proxy pruned when no state arrives count=" + spawner.RemoteCount);
+                }
             }
 
             // ---- expanded map: ground slab, curved highway, bridge, river ----
@@ -2316,16 +2456,17 @@ namespace CassPrototype.EditorTools
             else Check(false, "Map has OFFROAD terrain child");
             Physics.SyncTransforms();
 
-            // spawn sits on the road and has headroom
+            // spawn sits on the garage slab and has headroom
+            Vector3 spawnBay = CassSpawnLayout.GarageSlotGround(0);
             RaycastHit spawnRoad;
-            bool hitSpawnRoad = Physics.Raycast(new Vector3(2.07f, 2f, -3.13f), Vector3.down, out spawnRoad, 6f, ~0, QueryTriggerInteraction.Ignore);
-            Check(hitSpawnRoad && spawnRoad.collider.gameObject.name == "ROADS", "scooter spawn sits on ROADS hit=" + (hitSpawnRoad ? spawnRoad.collider.name : "none") + " y=" + (hitSpawnRoad ? spawnRoad.point.y.ToString("0.000") : "?"));
-            Check(!Physics.CheckCapsule(new Vector3(2.07f, 0.55f, -3.13f), new Vector3(2.07f, 1.60f, -3.13f), 0.30f, ~0, QueryTriggerInteraction.Ignore),
-                "spawn capsule clear of buildings and houses");
+            bool hitSpawnRoad = Physics.Raycast(new Vector3(spawnBay.x, 2f, spawnBay.z), Vector3.down, out spawnRoad, 6f, ~0, QueryTriggerInteraction.Ignore);
+            Check(hitSpawnRoad && spawnRoad.collider.gameObject.name == "GARAGE_FLOOR", "scooter spawn sits on the garage slab hit=" + (hitSpawnRoad ? spawnRoad.collider.name : "none") + " y=" + (hitSpawnRoad ? spawnRoad.point.y.ToString("0.000") : "?"));
+            Check(!Physics.CheckCapsule(new Vector3(spawnBay.x, 0.55f, spawnBay.z), new Vector3(spawnBay.x, 1.60f, spawnBay.z), 0.30f, ~0, QueryTriggerInteraction.Ignore),
+                "spawn capsule clear of furniture and walls");
 
             // a building wall blocks a horizontal ray east of the main street
             RaycastHit wallHit;
-            bool hitWall = Physics.Raycast(new Vector3(2.0f, 1.05f, 2.0f), Vector3.right, out wallHit, 60f, ~0, QueryTriggerInteraction.Ignore);
+            bool hitWall = Physics.Raycast(new Vector3(2.0f, 1.05f, -20.0f), Vector3.right, out wallHit, 60f, ~0, QueryTriggerInteraction.Ignore);
             Check(hitWall && wallHit.collider.gameObject.name == "BUILDINGS", "ray east from main street hits BUILDINGS wall=" + (hitWall ? wallHit.collider.name + " at x=" + wallHit.point.x.ToString("0.00") : "none"));
 
             if (hitWall && wallHit.collider.gameObject.name == "BUILDINGS")
@@ -2737,7 +2878,8 @@ namespace CassPrototype.EditorTools
                 {
                     foreach (Transform t in map.transform)
                         if (t.name == "ROADS" || t.name == "ROAD_MARKINGS" || t.name == "SIDEWALKS" || t.name == "HOUSES" || t.name == "BUILDINGS" ||
-                            t.name == "HIGHWAY" || t.name == "HIGHWAY_MARKINGS" || t.name == "BRIDGE" || t.name == "RIVER" || t.name == "OFFROAD")
+                            t.name == "HIGHWAY" || t.name == "HIGHWAY_MARKINGS" || t.name == "BRIDGE" || t.name == "RIVER" || t.name == "OFFROAD" ||
+                            t.name == "SPAWN_HOUSE")
                             list.Add(t.gameObject);
                 }
                 envRoots = list.ToArray();
