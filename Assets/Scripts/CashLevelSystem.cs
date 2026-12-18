@@ -83,10 +83,12 @@ namespace CassPrototype
         bool cloudDirty;
         bool cloudSynced;
         bool networkSubscribed;
+        bool cloudEventsSubscribed;
 
         void Awake()
         {
             Load();
+            Quests.BindWallet(this);
         }
 
         void Start()
@@ -108,6 +110,7 @@ namespace CassPrototype
         void OnDestroy()
         {
             UnsubscribeNetwork();
+            Quests.UnbindWallet(this);
         }
 
         void OnApplicationQuit()
@@ -130,7 +133,21 @@ namespace CassPrototype
             network.CloudProgressReceived += OnCloudProgressReceived;
             network.CloudProgressEmpty += OnCloudProgressEmpty;
             network.CloudSaveCompleted += OnCloudSaveCompleted;
+            network.CloudCashBalanceReceived += OnCloudCashBalanceReceived;
             networkSubscribed = true;
+            if (!cloudEventsSubscribed)
+            {
+                cloudEventsSubscribed = true;
+                Cosmetics.Changed += OnCloudDataChanged;
+                Quests.Changed += OnCloudDataChanged;
+            }
+        }
+
+        // Cosmetic and quest changes mark the cloud save dirty; the normal throttled
+        // push (TickIdle/TickRide) uploads the new CSV / quest blob.
+        void OnCloudDataChanged()
+        {
+            cloudDirty = true;
         }
 
         void UnsubscribeNetwork()
@@ -139,7 +156,42 @@ namespace CassPrototype
             network.CloudProgressReceived -= OnCloudProgressReceived;
             network.CloudProgressEmpty -= OnCloudProgressEmpty;
             network.CloudSaveCompleted -= OnCloudSaveCompleted;
+            network.CloudCashBalanceReceived -= OnCloudCashBalanceReceived;
             networkSubscribed = false;
+            if (cloudEventsSubscribed)
+            {
+                cloudEventsSubscribed = false;
+                Cosmetics.Changed -= OnCloudDataChanged;
+                Quests.Changed -= OnCloudDataChanged;
+            }
+        }
+
+        // PlayFab currency grants (AddUserVirtualCurrency from Game Manager or a
+        // server call) land on the next login. The mirror holds the balance this
+        // device last pushed, so only the difference is folded into the wallet.
+        void OnCloudCashBalanceReceived(int balance)
+        {
+            int mirror = PlayerPrefs.GetInt(CassNetwork.CashMirrorPrefKey, 0);
+            int delta = balance - mirror;
+            PlayerPrefs.SetInt(CassNetwork.CashMirrorPrefKey, Mathf.Max(0, balance));
+            PlayerPrefs.Save();
+            if (delta == 0) return;
+
+            if (delta > 0)
+            {
+                Cash += delta;
+                Popup?.Invoke("PLAYFAB GRANT  +$" + delta.ToString("N0"), new Color(1f, 0.9f, 0.35f, 1f));
+            }
+            else
+            {
+                int lost = Mathf.Min(Cash, -delta);
+                Cash = Mathf.Max(0, Cash + delta);
+                Popup?.Invoke("PLAYFAB CASH  -$" + lost.ToString("N0"), new Color(1f, 0.62f, 0.32f, 1f));
+            }
+            dirty = true;
+            cloudDirty = true;
+            SaveLocalOnly();
+            PushCloud();
         }
 
         void OnCloudProgressReceived(int level, float xp, int cash)
@@ -225,6 +277,7 @@ namespace CassPrototype
             float cash = CashPerSecondAt(kmh) * Multiplier * dt;
             float xp = cash * XP_PER_DOLLAR;
             Award(cash, xp);
+            Quests.TickRide(dt, speedMps, scoringWheelie);
             TickSave(dt);
         }
 
@@ -234,6 +287,7 @@ namespace CassPrototype
             if (dt <= 0f) return;
             Heat = Mathf.MoveTowards(Heat, 0f, HEAT_DECAY * dt * 1.4f);
             wheelieAnnounced = false;
+            Quests.TickRide(dt, 0f, false);
             TickSave(dt);
         }
 
@@ -243,6 +297,7 @@ namespace CassPrototype
             if (dt <= 0f) return;
             Heat = Mathf.MoveTowards(Heat, 0f, HEAT_DECAY * dt * 0.5f);
             wheelieAnnounced = false;
+            Quests.TickRide(dt, 0f, false);
             TickSave(dt);
         }
 
@@ -250,6 +305,7 @@ namespace CassPrototype
         {
             if (wheelieAnnounced) return;
             wheelieAnnounced = true;
+            Quests.AddWheelieStart();
             Popup?.Invoke("WHEELIE!", new Color(1f, 0.72f, 0.25f, 1f));
             Cue?.Invoke(SfxCue.WHEELIE_START);
         }
@@ -261,6 +317,7 @@ namespace CassPrototype
             float w = Mathf.Max(0.1f, weight);
             float maxHeat = MultiplierCap - 1f;
             Heat = Mathf.Min(maxHeat, Heat + 0.35f * w);
+            Quests.AddTrick();
             float mult = Multiplier;
             float cash = trickCashBonus * w * mult;
             float xp = trickXpBonus * w * mult;
@@ -276,6 +333,7 @@ namespace CassPrototype
             float maxHeat = MultiplierCap - 1f;
             if (Heat > maxHeat) Heat = Mathf.Max(0f, maxHeat);
             wheelieAnnounced = false;
+            Quests.EndWheelieStreak();
             Popup?.Invoke("LOOPED OUT! MULTIPLIER DOWN", new Color(1f, 0.32f, 0.25f, 1f));
             Cue?.Invoke(SfxCue.LOOP_OUT);
         }
@@ -287,6 +345,7 @@ namespace CassPrototype
             float maxHeat = MultiplierCap - 1f;
             if (Heat > maxHeat) Heat = Mathf.Max(0f, maxHeat);
             wheelieAnnounced = false;
+            Quests.EndWheelieStreak();
             Popup?.Invoke("CRASHED! MULTIPLIER DOWN", new Color(1f, 0.32f, 0.25f, 1f));
             Cue?.Invoke(SfxCue.CRASH);
         }
@@ -343,8 +402,58 @@ namespace CassPrototype
             Popup?.Invoke("+$" + gain.ToString("N0"), new Color(1f, 0.9f, 0.35f, 1f));
         }
 
+        // Quest reward: jump whole levels (each level still pays its usual bonus).
+        public void GrantLevels(int count)
+        {
+            int n = Mathf.Max(0, count);
+            if (n == 0) return;
+            int bonus = 0;
+            for (int i = 0; i < n; i++)
+            {
+                Level++;
+                bonus += 50 * Level;
+            }
+            Cash += bonus;
+            MarkDirty();
+            SaveLocalOnly();
+            PushCloud();
+            Popup?.Invoke("LEVEL UP!  LEVEL " + Level + "  +$" + bonus, new Color(1f, 0.9f, 0.35f, 1f));
+            Cue?.Invoke(SfxCue.LEVEL_UP);
+        }
+
+        // Quest reward: flat XP grant that can spill over into levels.
+        public void GrantXp(float amount)
+        {
+            if (amount <= 0f) return;
+            Xp += amount;
+            bool levelled = false;
+            int guard = 0;
+            while (Xp >= XpForNextLevel && guard++ < 256)
+            {
+                Xp -= XpForNextLevel;
+                Level++;
+                levelled = true;
+                Cash += 50 * Level;
+            }
+            MarkDirty();
+            SaveLocalOnly();
+            PushCloud();
+            if (levelled)
+            {
+                Popup?.Invoke("LEVEL UP!  LEVEL " + Level, new Color(1f, 0.9f, 0.35f, 1f));
+                Cue?.Invoke(SfxCue.LEVEL_UP);
+            }
+        }
+
+        public void AnnounceQuest(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            Popup?.Invoke(line, new Color(1f, 0.72f, 0.3f, 1f));
+        }
+
         void Award(float cash, float xp)
         {
+            if (cash > 0f || xp > 0f) Quests.AddEarned(cash, xp);
             if (cash > 0f)
             {
                 pendingCash += cash;

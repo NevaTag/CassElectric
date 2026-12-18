@@ -508,18 +508,20 @@ namespace CassPrototype.EditorTools
             string[] ids =
             {
                 HudCustomiser.IdRoom, HudCustomiser.IdChat, HudCustomiser.IdVoice, HudCustomiser.IdCustomise, HudCustomiser.IdHideGui,
-                HudCustomiser.IdStore, HudCustomiser.IdStats, HudCustomiser.IdSpeedo, HudCustomiser.IdMinimap, HudCustomiser.IdHint
+                HudCustomiser.IdStore, HudCustomiser.IdCosmetics, HudCustomiser.IdQuests, HudCustomiser.IdStats, HudCustomiser.IdSpeedo,
+                HudCustomiser.IdMinimap, HudCustomiser.IdHint
             };
             string[] names =
             {
                 "ROOM BUTTON", "CHAT BUTTON", "VOICE BUTTON", "CUSTOMISE BUTTON", "HIDE GUI BUTTON",
-                "STORE BUTTON", "STATS / CASH", "SPEEDOMETER", "MINIMAP", "CONTROLS HINT"
+                "STORE BUTTON", "COSMETICS BUTTON", "QUESTS BUTTON", "STATS / CASH", "SPEEDOMETER",
+                "MINIMAP", "CONTROLS HINT"
             };
 
             for (int i = 0; i < ids.Length; i++)
             {
                 RectTransform row = NewRect("GUI_ROW_" + ids[i], box.transform);
-                Place(row, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -146f - i * 54f), new Vector2(1100f, 44f));
+                Place(row, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -138f - i * 46f), new Vector2(1100f, 42f));
 
                 Text nameText = NewText("NAME", row, names[i], 19, Color.white, TextAnchor.MiddleLeft, font);
                 Place(nameText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -1f), new Vector2(190f, 42f));
@@ -723,6 +725,10 @@ namespace CassPrototype.EditorTools
             storeUi.buildSummaryText = storeBuildText;
             storeUi.rows = storeRows;
             storeUi.wallet = economy;
+
+            // ----- COSMETICS + QUESTS: side buttons under STORE + their panels -----
+            CosmeticsUI cosmeticsUi = BuildCosmeticsPanel(root, font, economy);
+            QuestsUI questsUi = BuildQuestsPanel(root, font, economy);
 
             // ----- PAUSE MENU (hidden by default) -----
             RectTransform pm = NewRect("PAUSE_MENU", root);
@@ -948,7 +954,7 @@ namespace CassPrototype.EditorTools
                 "v0.6 - CASH STORE + CITY GROWTH\n" +
                 "- STORE: CONTROLLERS, BATTERIES, MOTORS, BRAKES\n" +
                 "- PARTS STACK ON YOUR SETTINGS + SAVE TO PLAYFAB\n" +
-                "- CASH SYNCS TO PLAYFAB AS THE CASH CURRENCY\n" +
+                "- CASH SYNCS TO PLAYFAB AS THE CS CURRENCY\n" +
                 "- WEST + SOUTH DISTRICTS, LAMPS, TREES, CARS\n" +
                 "- / ALSO FREES THE MOUSE\n\n" +
                 "v0.5 - ROAD & MAP UPDATE\n" +
@@ -1058,6 +1064,8 @@ namespace CassPrototype.EditorTools
             hudItems.Add(MakeHudItem(HudCustomiser.IdCustomise, "CUSTOMISE", social.customiseButton.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdHideGui, "HIDE GUI", social.hideGuiButton.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdStore, "STORE", storeSideBtn.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdCosmetics, "COSMETICS", cosmeticsUi.openButton.transform as RectTransform));
+            hudItems.Add(MakeHudItem(HudCustomiser.IdQuests, "QUESTS", questsUi.openButton.transform as RectTransform));
             hudItems.Add(MakeHudItem(HudCustomiser.IdStats, "STATS", stats));
             hudItems.Add(MakeHudItem(HudCustomiser.IdSpeedo, "SPEEDOMETER", speedo));
             hudItems.Add(MakeHudItem(HudCustomiser.IdMinimap, "MINIMAP", root.Find("MINIMAP") as RectTransform));
@@ -1140,7 +1148,7 @@ namespace CassPrototype.EditorTools
                 "SETTINGS SLIDERS IN THE PAUSE MENU\n\n" +
                 "EARN CASH: 10 KM/H = $0.50/S, 100 KM/H = $3.00/S\n" +
                 "WHEELIE MULTIPLIER STACKS ON TOP OF THE PAY RATE\n\n" +
-                "CASH SYNCS TO PLAYFAB AS THE CASH CURRENCY\n" +
+                "CASH SYNCS TO PLAYFAB AS CURRENCY " + CassPrototype.CassNetwork.CashCurrencyCode + "\n" +
                 "PARTS SAVE WITH YOUR PLAYFAB ACCOUNT TOO",
                 15, new Color(1f, 1f, 1f, 0.72f), TextAnchor.UpperLeft, font);
             Place(infoBody.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(640f, -442f), new Vector2(560f, 220f));
@@ -1215,6 +1223,339 @@ namespace CassPrototype.EditorTools
             item.displayName = displayName;
             item.target = target;
             return item;
+        }
+
+        // ---------- COSMETICS panel (side button + TAGS / HATS / SKIN tabs) ----------
+
+        static CosmeticsUI BuildCosmeticsPanel(Transform root, Font font, CashLevelSystem economy)
+        {
+            Text label;
+
+            Button sideButton = MakeButton("BTN_COSMETICS", root, "COSMETICS", font, 20,
+                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, 24f), new Vector2(156f, 64f), out label, true);
+
+            RectTransform panelRoot = NewRect("COSMETICS_PANEL", root);
+            Stretch(panelRoot, 0f, 0f, 0f, 0f);
+
+            Image dim = NewImage("DIM", panelRoot, Dim);
+            Stretch(dim.rectTransform, 0f, 0f, 0f, 0f);
+            dim.raycastTarget = true;
+
+            Image box = NewImage("PANEL", panelRoot, PanelBg);
+            Place(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240f, 880f));
+            box.raycastTarget = true;
+
+            Image accent = NewImage("ACCENT", box.transform, Orange);
+            Place(accent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(1240f, 6f));
+
+            Text title = NewText("TITLE", box.transform, "COSMETICS", 60, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(420f, 72f));
+
+            Text subtitle = NewText("SUBTITLE", box.transform,
+                "TAGS GO ABOVE YOUR HEAD - HATS AND SKINS GO ON YOUR RIDER - EVERY ROW SHOWS ITS PLAYFAB ITEM ID", 15,
+                new Color(1f, 1f, 1f, 0.52f), TextAnchor.MiddleCenter, font);
+            Place(subtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(1100f, 24f));
+
+            Text cashText = NewText("CASH_TEXT", box.transform, "CASH  $0", 30, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(cashText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-92f, -26f), new Vector2(460f, 40f));
+
+            Button closeButton = MakeButton("COSMETICS_CLOSE", box.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            // ----- tabs -----
+            Button tagsTab = MakeButton("TAB_COS_TAGS", box.transform, "TAGS", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-280f, -112f), new Vector2(260f, 48f), out label, true);
+            Button hatsTab = MakeButton("TAB_COS_HATS", box.transform, "HATS", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -112f), new Vector2(260f, 48f), out label, true);
+            Button skinTab = MakeButton("TAB_COS_SKIN", box.transform, "SKIN", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(280f, -112f), new Vector2(260f, 48f), out label, true);
+            Image tagsTabImg = tagsTab.targetGraphic as Image;
+            Image hatsTabImg = hatsTab.targetGraphic as Image;
+            Image skinTabImg = skinTab.targetGraphic as Image;
+
+            RectTransform tagsContent = NewRect("COS_TAGS_CONTENT", box.transform);
+            Place(tagsContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 580f));
+            RectTransform hatsContent = NewRect("COS_HATS_CONTENT", box.transform);
+            Place(hatsContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 580f));
+            RectTransform skinContent = NewRect("COS_SKIN_CONTENT", box.transform);
+            Place(skinContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 580f));
+
+            List<CosmeticsUI.Row> rows = new List<CosmeticsUI.Row>();
+            CosmeticItem[] tags = Cosmetics.ItemsInSection(CosmeticSection.TAGS);
+            for (int i = 0; i < tags.Length; i++)
+                rows.Add(BuildCosmeticRow(tagsContent, font, tags[i], i % 2 == 0 ? 40f : 640f, -8f - (i / 2) * 72f, 560f));
+            CosmeticItem[] hats = Cosmetics.ItemsInSection(CosmeticSection.HATS);
+            for (int i = 0; i < hats.Length; i++)
+                rows.Add(BuildCosmeticRow(hatsContent, font, hats[i], 40f, -8f - i * 72f, 560f));
+            CosmeticItem[] skins = Cosmetics.ItemsInSection(CosmeticSection.SKIN);
+            for (int i = 0; i < skins.Length; i++)
+                rows.Add(BuildCosmeticRow(skinContent, font, skins[i], i % 2 == 0 ? 40f : 640f, -8f - (i / 2) * 72f, 560f));
+
+            // ----- colour wheel hue row (only shown once the colour wheel is owned) -----
+            RectTransform hueRt = NewRect("COS_HUE_ROW", skinContent);
+            Place(hueRt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -454f), new Vector2(1160f, 72f));
+            Image hueBg = NewImage("BG", hueRt, new Color(1f, 1f, 1f, 0.05f));
+            Stretch(hueBg.rectTransform, 0f, 0f, 0f, 0f);
+
+            Text hueTitle = NewText("HUE_TITLE", hueRt, "COLOUR WHEEL", 20, Color.white, TextAnchor.MiddleLeft, font);
+            Place(hueTitle.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -8f), new Vector2(300f, 26f));
+            Text hueSub = NewText("HUE_SUB", hueRt, "SLIDE TO ANY COLOUR - EQUIP THE COLOUR WHEEL SKIN TO WEAR IT", 12,
+                new Color(1f, 1f, 1f, 0.55f), TextAnchor.MiddleLeft, font);
+            Place(hueSub.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -36f), new Vector2(420f, 20f));
+
+            Slider hueSlider = MakeHueSlider(hueRt, font, new Vector2(430f, -24f), new Vector2(380f, 30f));
+
+            Image huePreview = NewImage("HUE_PREVIEW", hueRt, new Color(0.2f, 0.6f, 1f, 1f));
+            Place(huePreview.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(832f, -16f), new Vector2(40f, 40f));
+
+            Text hueText = NewText("HUE_TEXT", hueRt, "HUE 0 DEG", 15, new Color(1f, 1f, 1f, 0.78f), TextAnchor.MiddleLeft, font);
+            Place(hueText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(884f, -24f), new Vector2(264f, 26f));
+            hueText.horizontalOverflow = HorizontalWrapMode.Wrap;
+
+            Text statusText = NewText("COSMETICS_STATUS", box.transform, "", 18, Color.white, TextAnchor.MiddleLeft, font);
+            Place(statusText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 30f), new Vector2(660f, 30f));
+            statusText.horizontalOverflow = HorizontalWrapMode.Wrap;
+
+            Text footerHint = NewText("COSMETICS_FOOTER", box.transform,
+                "PLAYFAB: GRANT THE ITEM ID ON ANY ROW  |  CURRENCY CODE " + CassNetwork.CashCurrencyCode, 15,
+                new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleRight, font);
+            Place(footerHint.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-40f, 30f), new Vector2(560f, 30f));
+
+            panelRoot.gameObject.SetActive(false);
+
+            CosmeticsUI ui = root.gameObject.AddComponent<CosmeticsUI>();
+            ui.panel = panelRoot.gameObject;
+            ui.openButton = sideButton;
+            ui.closeButton = closeButton;
+            ui.cashText = cashText;
+            ui.statusText = statusText;
+            ui.tagsTab = tagsTab;
+            ui.hatsTab = hatsTab;
+            ui.skinTab = skinTab;
+            ui.tagsTabImage = tagsTabImg;
+            ui.hatsTabImage = hatsTabImg;
+            ui.skinTabImage = skinTabImg;
+            ui.tagsContent = tagsContent.gameObject;
+            ui.hatsContent = hatsContent.gameObject;
+            ui.skinContent = skinContent.gameObject;
+            ui.rows = rows.ToArray();
+            ui.hueRow = hueRt.gameObject;
+            ui.hueSlider = hueSlider;
+            ui.huePreview = huePreview;
+            ui.hueText = hueText;
+            ui.wallet = economy;
+            return ui;
+        }
+
+        static CosmeticsUI.Row BuildCosmeticRow(Transform parent, Font font, CosmeticItem item,
+            float x, float y, float width)
+        {
+            Image strip = NewImage("COS_ROW_" + item.id, parent, new Color(1f, 1f, 1f, 0.045f));
+            Place(strip.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(width, 66f));
+
+            CosmeticsUI.Row row = new CosmeticsUI.Row();
+            row.id = item.id;
+
+            Image swatch = NewImage("COS_SWATCH_" + item.id, parent, Color.white);
+            Place(swatch.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 10f, y - 13f), new Vector2(12f, 40f));
+            row.swatch = swatch;
+
+            row.nameText = NewText("COS_NAME_" + item.id, parent, item.name, 18, Color.white, TextAnchor.MiddleLeft, font);
+            Place(row.nameText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 30f, y - 2f), new Vector2(290f, 24f));
+            row.nameText.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            row.detailText = NewText("COS_DETAIL_" + item.id, parent, item.detail, 11, new Color(1f, 1f, 1f, 0.55f), TextAnchor.MiddleLeft, font);
+            Place(row.detailText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 30f, y - 24f), new Vector2(320f, 16f));
+            row.detailText.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            row.idText = NewText("COS_ID_" + item.id, parent, "ID: " + item.id, 11, new Color(1f, 0.72f, 0.3f, 0.75f), TextAnchor.MiddleLeft, font);
+            Place(row.idText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 30f, y - 42f), new Vector2(320f, 16f));
+            row.idText.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            row.stateText = NewText("COS_STATE_" + item.id, parent, "LOCKED", 14, new Color(1f, 1f, 1f, 0.62f), TextAnchor.MiddleRight, font);
+            Place(row.stateText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 340f, y - 19f), new Vector2(104f, 24f));
+
+            Button btn = MakeButton("BTN_COS_" + item.id, parent, "LOCKED", font, 15,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 450f, y - 11f), new Vector2(102f, 44f), out Text btnLabel, true);
+            row.button = btn;
+            row.buttonLabel = btnLabel;
+            row.buttonImage = btn.targetGraphic as Image;
+            return row;
+        }
+
+        static Slider MakeHueSlider(Transform parent, Font font, Vector2 pos, Vector2 size)
+        {
+            RectTransform rt = NewRect("COS_HUE_SLIDER", parent);
+            Place(rt, new Vector2(0f, 1f), new Vector2(0f, 1f), pos, size);
+
+            Image track = NewImage("TRACK", rt, new Color(1f, 1f, 1f, 0.16f));
+            Stretch(track.rectTransform, 0f, size.y * 0.5f - 4f, 0f, size.y * 0.5f - 4f);
+
+            RectTransform handleRt = NewRect("HANDLE", rt);
+            handleRt.anchorMin = new Vector2(0f, 0f);
+            handleRt.anchorMax = new Vector2(0f, 1f);
+            handleRt.pivot = new Vector2(0.5f, 0.5f);
+            handleRt.sizeDelta = new Vector2(22f, 0f);
+            handleRt.anchoredPosition = Vector2.zero;
+            Image handleImg = handleRt.gameObject.AddComponent<Image>();
+            handleImg.color = Orange;
+            handleImg.raycastTarget = true;
+
+            Slider slider = rt.gameObject.AddComponent<Slider>();
+            slider.fillRect = null;
+            slider.handleRect = handleRt;
+            slider.targetGraphic = handleImg;
+            slider.direction = Slider.Direction.LeftToRight;
+            slider.transition = Selectable.Transition.ColorTint;
+            ColorBlock cb = slider.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = new Color(1f, 0.86f, 0.7f, 1f);
+            cb.pressedColor = new Color(0.85f, 0.85f, 0.85f, 1f);
+            cb.selectedColor = Color.white;
+            cb.colorMultiplier = 1f;
+            cb.fadeDuration = 0.06f;
+            slider.colors = cb;
+            return slider;
+        }
+
+        // ---------- QUESTS panel (side button + DAILY / WEEKLY / ALL-TIME tabs) ----------
+
+        static QuestsUI BuildQuestsPanel(Transform root, Font font, CashLevelSystem economy)
+        {
+            Text label;
+
+            Button sideButton = MakeButton("BTN_QUESTS", root, "QUESTS", font, 20,
+                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-24f, -48f), new Vector2(156f, 64f), out label, true);
+
+            RectTransform panelRoot = NewRect("QUESTS_PANEL", root);
+            Stretch(panelRoot, 0f, 0f, 0f, 0f);
+
+            Image dim = NewImage("DIM", panelRoot, Dim);
+            Stretch(dim.rectTransform, 0f, 0f, 0f, 0f);
+            dim.raycastTarget = true;
+
+            Image box = NewImage("PANEL", panelRoot, PanelBg);
+            Place(box.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240f, 880f));
+            box.raycastTarget = true;
+
+            Image accent = NewImage("ACCENT", box.transform, Orange);
+            Place(accent.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(1240f, 6f));
+
+            Text title = NewText("TITLE", box.transform, "QUESTS", 60, Color.white, TextAnchor.MiddleCenter, font);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(360f, 72f));
+
+            Text subtitle = NewText("SUBTITLE", box.transform,
+                "DAILY: 3 QUESTS, NEW EVERY 24 H  |  WEEKLY: 1 QUEST, NEW EVERY WEEK  |  ALL-TIME: 5 LEVELS EACH", 15,
+                new Color(1f, 1f, 1f, 0.52f), TextAnchor.MiddleCenter, font);
+            Place(subtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -84f), new Vector2(1150f, 24f));
+
+            Text cashText = NewText("CASH_TEXT", box.transform, "CASH  $0", 30, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(cashText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-92f, -26f), new Vector2(460f, 40f));
+
+            Button closeButton = MakeButton("QUESTS_CLOSE", box.transform, "X", font, 26,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -18f), new Vector2(54f, 54f), out label, true);
+
+            // ----- tabs -----
+            Button dailyTab = MakeButton("TAB_QUESTS_DAILY", box.transform, "DAILY", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-280f, -112f), new Vector2(260f, 48f), out label, true);
+            Button weeklyTab = MakeButton("TAB_QUESTS_WEEKLY", box.transform, "WEEKLY", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -112f), new Vector2(260f, 48f), out label, true);
+            Button allTimeTab = MakeButton("TAB_QUESTS_ALLTIME", box.transform, "ALL-TIME", font, 22,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(280f, -112f), new Vector2(260f, 48f), out label, true);
+            Image dailyTabImg = dailyTab.targetGraphic as Image;
+            Image weeklyTabImg = weeklyTab.targetGraphic as Image;
+            Image allTimeTabImg = allTimeTab.targetGraphic as Image;
+
+            RectTransform dailyContent = NewRect("QUESTS_DAILY_CONTENT", box.transform);
+            Place(dailyContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 600f));
+            RectTransform weeklyContent = NewRect("QUESTS_WEEKLY_CONTENT", box.transform);
+            Place(weeklyContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 600f));
+            RectTransform allTimeContent = NewRect("QUESTS_ALLTIME_CONTENT", box.transform);
+            Place(allTimeContent, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(1240f, 600f));
+
+            QuestsUI.Card[] dailyCards = new QuestsUI.Card[Quests.DailySlots];
+            for (int i = 0; i < dailyCards.Length; i++)
+                dailyCards[i] = BuildQuestCard(dailyContent, font, "QUEST_DAILY_" + i, 40f, -6f - i * 138f, 1160f, 126f);
+
+            QuestsUI.Card weeklyCard = BuildQuestCard(weeklyContent, font, "QUEST_WEEKLY", 40f, -6f, 1160f, 126f);
+            Text weekNote = NewText("QUESTS_WEEK_NOTE", weeklyContent,
+                "ONE WEEKLY QUEST PER WEEK - FINISH IT AND THE NEXT ONE ARRIVES AT THE WEEK RESET", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(weekNote.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -150f), new Vector2(1150f, 24f));
+
+            QuestsUI.Card[] allCards = new QuestsUI.Card[Quests.AllTimeLevels];
+            for (int i = 0; i < allCards.Length; i++)
+                allCards[i] = BuildQuestCard(allTimeContent, font, "QUEST_ALLTIME_" + i, 40f, -4f - i * 96f, 1160f, 88f);
+            Text allNote = NewText("QUESTS_ALLTIME_NOTE", allTimeContent,
+                "5 LEVELS PER ALL-TIME QUEST - EVERY LEVEL PAYS CASH - FINISHING A QUEST UNLOCKS ITS TAG", 15,
+                new Color(1f, 1f, 1f, 0.5f), TextAnchor.MiddleLeft, font);
+            Place(allNote.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(44f, -492f), new Vector2(1150f, 24f));
+
+            Text statusText = NewText("QUESTS_STATUS", box.transform, "", 17, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft, font);
+            Place(statusText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 30f), new Vector2(1160f, 30f));
+            statusText.horizontalOverflow = HorizontalWrapMode.Wrap;
+
+            panelRoot.gameObject.SetActive(false);
+
+            QuestsUI ui = root.gameObject.AddComponent<QuestsUI>();
+            ui.panel = panelRoot.gameObject;
+            ui.openButton = sideButton;
+            ui.closeButton = closeButton;
+            ui.cashText = cashText;
+            ui.statusText = statusText;
+            ui.dailyTab = dailyTab;
+            ui.weeklyTab = weeklyTab;
+            ui.allTimeTab = allTimeTab;
+            ui.dailyTabImage = dailyTabImg;
+            ui.weeklyTabImage = weeklyTabImg;
+            ui.allTimeTabImage = allTimeTabImg;
+            ui.dailyContent = dailyContent.gameObject;
+            ui.weeklyContent = weeklyContent.gameObject;
+            ui.allTimeContent = allTimeContent.gameObject;
+            ui.dailyCards = dailyCards;
+            ui.weeklyCard = weeklyCard;
+            ui.allTimeCards = allCards;
+            ui.wallet = economy;
+            return ui;
+        }
+
+        static QuestsUI.Card BuildQuestCard(Transform parent, Font font, string name, float x, float y, float width, float height)
+        {
+            Image bg = NewImage(name + "_BG", parent, new Color(1f, 1f, 1f, 0.05f));
+            Place(bg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(width, height));
+
+            Image accent = NewImage(name + "_ACCENT", parent, Orange);
+            Place(accent.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x, y), new Vector2(5f, height));
+
+            QuestsUI.Card card = new QuestsUI.Card();
+            card.root = bg.gameObject;
+
+            card.title = NewText(name + "_TITLE", parent, "", 22, Color.white, TextAnchor.MiddleLeft, font);
+            Place(card.title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 18f, y - 6f), new Vector2(560f, 28f));
+            card.title.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            card.state = NewText(name + "_STATE", parent, "", 16, new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(card.state.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + width - 330f, y - 8f), new Vector2(312f, 24f));
+            card.state.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            card.progress = NewText(name + "_PROGRESS", parent, "", 15, new Color(1f, 1f, 1f, 0.82f), TextAnchor.MiddleLeft, font);
+            Place(card.progress.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 18f, y - 38f), new Vector2(520f, 22f));
+            card.progress.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            card.reward = NewText(name + "_REWARD", parent, "", 15, new Color(1f, 0.72f, 0.3f, 0.92f), TextAnchor.MiddleRight, font);
+            Place(card.reward.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + width - 470f, y - 38f), new Vector2(452f, 22f));
+            card.reward.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+            Image barBg = NewImage(name + "_BAR_BG", parent, new Color(1f, 1f, 1f, 0.12f));
+            Place(barBg.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(x + 18f, y - height + 16f), new Vector2(width - 36f, 10f));
+
+            Image barFill = NewImage(name + "_BAR_FILL", barBg.transform, Orange);
+            Stretch(barFill.rectTransform, 0f, 0f, 0f, 0f);
+            barFill.type = Image.Type.Filled;
+            barFill.fillMethod = Image.FillMethod.Horizontal;
+            barFill.fillAmount = 0f;
+            card.barFill = barFill;
+            return card;
         }
 
         // ---------- loading scene ----------

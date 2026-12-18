@@ -17,7 +17,7 @@ namespace CassPrototype
         {
             get
             {
-                return (Instance != null && Instance.ModalOpen) || ScooterCustomise.AnyModalOpen || HudCustomiser.AnyModalOpen || StoreUI.AnyModalOpen;
+                return (Instance != null && Instance.ModalOpen) || ScooterCustomise.AnyModalOpen || HudCustomiser.AnyModalOpen || StoreUI.AnyModalOpen || CosmeticsUI.AnyModalOpen || QuestsUI.AnyModalOpen;
             }
         }
         public static bool BlocksGameplay
@@ -146,6 +146,8 @@ namespace CassPrototype
             ScooterCustomise.ForceCloseAll();
             HudCustomiser.ForceCloseAll();
             StoreUI.ForceCloseAll();
+            CosmeticsUI.ForceCloseAll();
+            QuestsUI.ForceCloseAll();
             if (chatPanel != null) chatPanel.SetActive(false);
             if (roomPanel != null) roomPanel.SetActive(true);
             ReleaseCursor();
@@ -158,6 +160,8 @@ namespace CassPrototype
             ScooterCustomise.ForceCloseAll();
             HudCustomiser.ForceCloseAll();
             StoreUI.ForceCloseAll();
+            CosmeticsUI.ForceCloseAll();
+            QuestsUI.ForceCloseAll();
             if (roomPanel != null) roomPanel.SetActive(false);
             if (chatPanel != null) chatPanel.SetActive(true);
             ReleaseCursor();
@@ -182,6 +186,8 @@ namespace CassPrototype
         // Called by PauseMenu.Update on ESC. Returns true when a social or customise panel consumed it.
         public static bool CloseModalOnEscape()
         {
+            if (CosmeticsUI.CloseModalOnEscape()) return true;
+            if (QuestsUI.CloseModalOnEscape()) return true;
             if (StoreUI.CloseModalOnEscape()) return true;
             if (HudCustomiser.CloseModalOnEscape()) return true;
             if (ScooterCustomise.CloseModalOnEscape()) return true;
@@ -192,6 +198,8 @@ namespace CassPrototype
 
         public static void ForceCloseAll()
         {
+            CosmeticsUI.ForceCloseAll();
+            QuestsUI.ForceCloseAll();
             StoreUI.ForceCloseAll();
             HudCustomiser.ForceCloseAll();
             ScooterCustomise.ForceCloseAll();

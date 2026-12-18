@@ -20,6 +20,8 @@ namespace CassPrototype
         public const string IdCustomise = "customise";
         public const string IdHideGui = "hidegui";
         public const string IdStore = "store";
+        public const string IdCosmetics = "cosmetics";
+        public const string IdQuests = "quests";
         public const string IdStats = "stats";
         public const string IdSpeedo = "speedo";
         public const string IdMinimap = "minimap";
@@ -27,7 +29,7 @@ namespace CassPrototype
 
         public static readonly string[] AllIds =
         {
-            IdRoom, IdChat, IdVoice, IdCustomise, IdHideGui, IdStore,
+            IdRoom, IdChat, IdVoice, IdCustomise, IdHideGui, IdStore, IdCosmetics, IdQuests,
             IdStats, IdSpeedo, IdMinimap, IdHint
         };
 
@@ -305,6 +307,9 @@ namespace CassPrototype
         {
             if (panel == null) return;
             ScooterCustomise.ForceCloseAll();
+            StoreUI.ForceCloseAll();
+            CosmeticsUI.ForceCloseAll();
+            QuestsUI.ForceCloseAll();
             CassTextField.ClearFocus();
             panel.SetActive(true);
             RefreshPanel();

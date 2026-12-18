@@ -355,6 +355,7 @@ namespace CassPrototype.EditorTools
                 Object.DestroyImmediate(pt.GetChild(i).gameObject);
             RemoveComponents<PlayerController>(playerGo);
             RemoveComponents<PlayerRig>(playerGo);
+            RemoveComponents<PlayerCosmetics>(playerGo);
             RemoveComponents<CashLevelSystem>(playerGo);
             RemoveComponents<CharacterController>(playerGo);
             pt.SetParent(null, true);
@@ -434,6 +435,12 @@ namespace CassPrototype.EditorTools
             rig.modelRoot = wrapper.transform;
             rig.leftGrip = FindNamed(scooter.transform, "GRIP_L");
             rig.rightGrip = FindNamed(scooter.transform, "GRIP_R");
+
+            // Cosmetics rider: world-space Gorilla Tag tag above the head, MTB helmet
+            // and skin tint applied to the stickman. Built at runtime from the catalogue.
+            PlayerCosmetics cosmetics = playerGo.AddComponent<PlayerCosmetics>();
+            cosmetics.modelRoot = wrapper.transform;
+            cosmetics.tagFont = AssetDatabase.LoadAssetAtPath<Font>(FONT_PATH);
 
             CharacterController cc = playerGo.AddComponent<CharacterController>();
             cc.center = new Vector3(0f, PLAYER_HEIGHT * 0.5f, 0f);
@@ -706,6 +713,14 @@ namespace CassPrototype.EditorTools
                 EnsurePlayerModelReadable();
                 EnsureGripAnchors(scooterGo.transform);
                 PlayerRig rig = playerGo.GetComponent<PlayerRig>();
+                PlayerCosmetics cosmeticsUp = playerGo.GetComponent<PlayerCosmetics>();
+                if (cosmeticsUp == null) cosmeticsUp = playerGo.AddComponent<PlayerCosmetics>();
+                if (cosmeticsUp != null)
+                {
+                    cosmeticsUp.modelRoot = playerGo.transform.Find("PLAYER_MODEL");
+                    cosmeticsUp.tagFont = font;
+                    EditorUtility.SetDirty(cosmeticsUp);
+                }
                 if (rig != null)
                 {
                     rig.leftGrip = FindNamed(scooterGo.transform, "GRIP_L");
@@ -803,6 +818,13 @@ namespace CassPrototype.EditorTools
                               : "missing") +
                           " guiCustomise=" + (pause != null && pause.guiCustomiseButton != null && pause.guiHideButton != null &&
                               Object.FindFirstObjectByType<HudCustomiser>() != null) +
+                          " cosmetics=" + (Object.FindFirstObjectByType<CosmeticsUI>() != null &&
+                              playerGo.GetComponent<PlayerCosmetics>() != null) +
+                          " quests=" + (Object.FindFirstObjectByType<QuestsUI>() != null &&
+                              Object.FindFirstObjectByType<QuestsUI>().dailyCards != null &&
+                              Object.FindFirstObjectByType<QuestsUI>().dailyCards.Length == Quests.DailySlots &&
+                              Object.FindFirstObjectByType<QuestsUI>().allTimeCards != null &&
+                              Object.FindFirstObjectByType<QuestsUI>().allTimeCards.Length == Quests.AllTimeLevels) +
                           " scoring=" + (FindRoot(scene, "GUI") != null));
 
                 UpdateLoadingScene();

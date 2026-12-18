@@ -193,6 +193,12 @@ namespace CassPrototype.EditorTools
             GameSettings.PlayerHeight = GameSettings.DEFAULT_HEIGHT_M;
             GameSettings.FieldOfView = GameSettings.DEFAULT_FOV;
             GameSettings.StretchRes = GameSettings.DEFAULT_STRETCH;
+            Cosmetics.ClearAll();
+            Quests.ClearAll();
+            PlayerPrefs.DeleteKey(CassNetwork.OwnerFlagPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.CashMirrorPrefKey);
+            PlayerPrefs.DeleteKey(Cosmetics.WheelHueKey);
+            PlayerPrefs.Save();
             GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
             GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
@@ -1104,8 +1110,22 @@ namespace CassPrototype.EditorTools
             Button guiCustomBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_CUSTOMISE") != null ? settingsBodyT.Find("BTN_GUI_CUSTOMISE").GetComponent<Button>() : null;
             Button guiHideBtn = settingsBodyT != null && settingsBodyT.Find("BTN_GUI_HIDE") != null ? settingsBodyT.Find("BTN_GUI_HIDE").GetComponent<Button>() : null;
             Check(hudCustom != null && hudCustom.panel != null && !hudCustom.panel.activeSelf &&
-                  hudCustom.items.Count == 10 && hudCustom.rows.Count == 10,
-                "HudCustomiser on HUD_CANVAS with hidden 10-row CUSTOMISE GUI panel");
+                  hudCustom.items.Count == 12 && hudCustom.rows.Count == 12,
+                "HudCustomiser on HUD_CANVAS with hidden 12-row CUSTOMISE GUI panel");
+            bool hasCosRow = false, hasQuestRow = false;
+            if (hudCustom != null)
+            {
+                for (int i = 0; i < hudCustom.rows.Count; i++)
+                {
+                    if (hudCustom.rows[i].id == HudCustomiser.IdCosmetics) hasCosRow = true;
+                    if (hudCustom.rows[i].id == HudCustomiser.IdQuests) hasQuestRow = true;
+                }
+            }
+            Check(hasCosRow && hasQuestRow && HudCustomiser.AllIds.Length == 12 &&
+                  System.Array.IndexOf(HudCustomiser.AllIds, HudCustomiser.IdCosmetics) >= 0 &&
+                  System.Array.IndexOf(HudCustomiser.AllIds, HudCustomiser.IdQuests) >= 0 &&
+                  System.Array.IndexOf(HudCustomiser.AllIds, HudCustomiser.IdMinimap) >= 0,
+                "HUD customise list carries the 12 ids including cosmetics + quests");
             Check(hudHideBtn != null && hudHideBtn == hudCustom.hudHideButton && hudHideLabel != null && hudHideLabel.text == "HIDE GUI" &&
                   socialBarT != null && ((RectTransform)socialBarT).sizeDelta.x >= 906f,
                 "HUD top-right has HIDE GUI button beside ROOM/CHAT/VOICE/CUSTOMISE barW=" +
@@ -1113,7 +1133,7 @@ namespace CassPrototype.EditorTools
             Check(guiCustomBtn != null && guiHideBtn != null && pause.guiCustomiseButton == guiCustomBtn &&
                   pause.guiHideButton == guiHideBtn && pause.guiHideButtonLabel != null && pause.guiHideButtonLabel.text == "HIDE GUI",
                 "pause SETTINGS has CUSTOMISE GUI + HIDE GUI buttons wired to PauseMenu");
-            if (hudCustom != null && hudCustom.panel != null && hudCustom.items.Count == 10 && hudCustom.rows.Count == 10 &&
+            if (hudCustom != null && hudCustom.panel != null && hudCustom.items.Count == 12 && hudCustom.rows.Count == 12 &&
                 guiCustomBtn != null && guiHideBtn != null && hudHideBtn != null && chatBtnT != null && statsT != null && speedoT != null && miniT != null)
             {
                 HudCustomiser.HudRow chatRow = null, statsRow = null, speedRow = null;
@@ -1388,8 +1408,18 @@ namespace CassPrototype.EditorTools
             PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
             PlayerPrefs.DeleteKey(CassNetwork.PlayFabIdPrefKey);
             string freshCustom = net.CustomId;
-            Check(!string.IsNullOrEmpty(freshCustom) && freshCustom.StartsWith("CASS-") && freshCustom == PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, ""),
-                "first run generates + persists a PlayFab custom id id=" + freshCustom);
+            Check(net.IsDeviceLockedId && !string.IsNullOrEmpty(freshCustom) && freshCustom.StartsWith("CASS-") &&
+                  freshCustom.Length == 21 && freshCustom == PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, ""),
+                "custom id is device-locked (CASS- + 16 hex) and persisted id=" + freshCustom + " deviceLocked=" + net.IsDeviceLockedId);
+            PlayerPrefs.DeleteKey(CassNetwork.CustomIdPrefKey);
+            Check(net.CustomId == freshCustom && PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, "") == freshCustom,
+                "wiping the stored custom id still derives the SAME PlayFab identity for this PC");
+            PlayerPrefs.SetString(CassNetwork.CustomIdPrefKey, "CASS-0123456789abcdef");
+            Check(net.CustomId == freshCustom &&
+                  PlayerPrefs.GetString(CassNetwork.LegacyCustomIdPrefKey, "") == "CASS-0123456789abcdef",
+                "old random custom id is migrated to the device-locked id + archived in the legacy key");
+            Check(net.BuildLoginRequest().CustomId == freshCustom && net.CustomId == freshCustom,
+                "login request always uses the device-locked id");
             LoginWithCustomIDRequest firstReq = net.BuildLoginRequest();
             Check(firstReq.CustomId == freshCustom && firstReq.CreateAccount == true, "first-ever login creates the account with that custom id");
             net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_TEST_ACCOUNT", NewlyCreated = true });
@@ -2059,9 +2089,11 @@ namespace CassPrototype.EditorTools
                   uSpin.EffectLabel.Contains("40% ACCEL") && uSpin.EffectLabel.Contains("45% SPEED") &&
                   uMagura.EffectLabel.Contains("20% BRAKING"),
                 "catalogue buffs match the store sheet");
-            Check(CassNetwork.CashCurrencyCode == "CASH" && CassNetwork.CloudUpgradesKey == "upgrades" &&
-                  CassNetwork.CloudCashMirrorKey == "cashmirror",
-                "PlayFab currency code is CASH; user data carries upgrades + cashmirror");
+            Check(CassNetwork.CashCurrencyCode == "CS" && CassNetwork.CloudUpgradesKey == "upgrades" &&
+                  CassNetwork.CloudCashMirrorKey == "cashmirror" &&
+                  CassNetwork.CloudCosmeticsKey == "cosmetics" && CassNetwork.CloudCosmeticEquipKey == "cosmeticequip" &&
+                  CassNetwork.CloudQuestsKey == "quests" && CassNetwork.CloudOwnerKey == "owner",
+                "PlayFab currency code is CS; user data carries upgrades + cashmirror + cosmetics + quests + owner");
 
             if (storeUi != null && storeUi.rows != null && storeUi.rows.Length == 8 &&
                 uG4Ultra != null && uVesc != null && u72 != null && u84 != null && uG4Max != null &&
@@ -2221,7 +2253,7 @@ namespace CassPrototype.EditorTools
                 int pushesBefore = net.CashSyncPushes;
                 bool cashSyncedOffline = net.SyncCash(eco.Cash);
                 Check(!cashSyncedOffline && net.CashSyncPushes == pushesBefore &&
-                      net.CashSyncStatus == "OFFLINE" && CassNetwork.CashCurrencyCode == "CASH",
+                      net.CashSyncStatus == "OFFLINE" && CassNetwork.CashCurrencyCode == "CS",
                     "SyncCash is a no-op while PlayFab is offline (syncs when logged in)");
 
                 ScooterUpgrades.ClearAll();
@@ -2236,6 +2268,643 @@ namespace CassPrototype.EditorTools
             GameSettings.BrakingSetting = GameSettings.DEFAULT_DRIVE;
             StoreUI.ForceCloseAll();
             if (storeUi != null) storeUi.Refresh();
+
+            // ---- COSMETICS: catalogue, ownership, buying, equipping, colour wheel ----
+            Cosmetics.ClearAll();
+            Quests.ClearAll();
+            PlayerPrefs.DeleteKey(CassNetwork.OwnerFlagPrefKey);
+            PlayerPrefs.DeleteKey(Cosmetics.WheelHueKey);
+            eco.ResetProgress();
+
+            CosmeticItem[] cosTags = Cosmetics.ItemsInSection(CosmeticSection.TAGS);
+            CosmeticItem[] cosHats = Cosmetics.ItemsInSection(CosmeticSection.HATS);
+            CosmeticItem[] cosSkins = Cosmetics.ItemsInSection(CosmeticSection.SKIN);
+            Check(Cosmetics.Count == 16 && cosTags.Length == 4 && cosHats.Length == 1 && cosSkins.Length == 11,
+                "cosmetics catalogue is 16 items: TAGS 4, HATS 1, SKIN 11");
+            Check(cosTags[0].id == Cosmetics.IdOwnerTag && cosTags[1].id == Cosmetics.IdWheelieLegend &&
+                  cosTags[2].id == Cosmetics.IdIronLegs && cosTags[3].id == Cosmetics.IdRoadKing &&
+                  cosTags[0].tagText == "OWNER" && cosTags[1].tagText == "WHEELIE LEGEND" &&
+                  cosTags[2].tagText == "IRON LEGS" && cosTags[3].tagText == "ROAD KING" &&
+                  !cosTags[0].forSale && !cosTags[1].forSale && !cosTags[2].forSale && !cosTags[3].forSale,
+                "four tag ids/texts in catalogue order, tags are grant-only");
+            Check(cosHats[0].id == Cosmetics.IdMtbHelmet && cosHats[0].price == 150 && cosHats[0].forSale,
+                "MTB helmet is the $150 hat");
+            bool skinsPriced = cosSkins.Length == 11;
+            for (int i = 0; i < cosSkins.Length; i++)
+            {
+                CosmeticItem item = cosSkins[i];
+                if (item.isColourWheel)
+                    skinsPriced &= item.id == Cosmetics.IdColourWheel && item.price == 1500 && item.forSale;
+                else
+                    skinsPriced &= item.price == 100 && item.forSale && item.id.StartsWith("skin_");
+            }
+            Check(skinsPriced && Cosmetics.SkinPrice == 100 && Cosmetics.ColourWheelPrice == 1500,
+                "10 colour skins at $100 + colour wheel at $1,500");
+            Check(Cosmetics.SectionLabel(CosmeticSection.TAGS) == "TAGS" &&
+                  Cosmetics.SectionLabel(CosmeticSection.HATS) == "HATS" &&
+                  Cosmetics.SectionLabel(CosmeticSection.SKIN) == "SKIN",
+                "section labels are TAGS / HATS / SKIN");
+            Color oa, ob, oc;
+            bool ownerGrad = Cosmetics.TryGetTagGradient(Cosmetics.IdOwnerTag, out oa, out ob, out oc);
+            Check(ownerGrad && oa.b > 0.9f && oa.r < 0.3f && ob.b > 0.9f && ob.r > 0.4f &&
+                  oc.r > 0.99f && oc.g > 0.99f && oc.b > 0.99f,
+                "OWNER tag gradient is blue -> light blue -> white");
+            Color wa, wb, wc;
+            bool wheelieGrad = Cosmetics.TryGetTagGradient(Cosmetics.IdWheelieLegend, out wa, out wb, out wc);
+            Check(wheelieGrad && wa.r > 0.9f && wa.g < 0.3f && wb.r > 0.9f && wb.g > 0.5f &&
+                  wc.r > 0.99f && wc.g > 0.99f,
+                "WHEELIE LEGEND tag gradient is red -> white");
+            Check(Cosmetics.WheelieLegendSeconds == 150f, "WHEELIE LEGEND requires one 150 s wheelie");
+
+            Check(!Cosmetics.Grant("bogus") && Cosmetics.OwnedCount == 0,
+                "unknown cosmetic id cannot be granted");
+            Check(Cosmetics.Grant(Cosmetics.IdOwnerTag) && !Cosmetics.Grant(Cosmetics.IdOwnerTag) &&
+                  Cosmetics.IsOwned(Cosmetics.IdOwnerTag) && Cosmetics.OwnedCount == 1 &&
+                  PlayerPrefs.GetInt(Cosmetics.ItemPrefPrefix + Cosmetics.IdOwnerTag, 0) == 1 &&
+                  Cosmetics.ExportOwnedCsv() == Cosmetics.IdOwnerTag,
+                "grant unlocks OWNER once and persists its CSV + item pref");
+            Check(Cosmetics.ImportOwnedCsv("hat_mtb,skin_red,bogus,skin_red") &&
+                  Cosmetics.IsOwned(Cosmetics.IdMtbHelmet) && Cosmetics.IsOwned("skin_red") &&
+                  !Cosmetics.IsOwned("bogus") && Cosmetics.OwnedCount == 3 &&
+                  !Cosmetics.ImportOwnedCsv("hat_mtb,skin_red,bogus,skin_red"),
+                "owned CSV import unlocks known ids, ignores unknown ids, and is idempotent");
+
+            Cosmetics.ClearAll();
+            eco.ResetProgress();
+            string cosMsg;
+            Check(Cosmetics.Buy(Cosmetics.IdMtbHelmet, eco, out cosMsg) == CosmeticBuyResult.TOO_EXPENSIVE &&
+                  cosMsg == "NEED $150 MORE" && !Cosmetics.IsOwned(Cosmetics.IdMtbHelmet),
+                "buying the $150 helmet with $0 is refused cosMsg=" + cosMsg);
+            Check(Cosmetics.Buy("bogus", eco, out cosMsg) == CosmeticBuyResult.UNKNOWN_ITEM,
+                "buying an unknown cosmetic is refused");
+            Check(Cosmetics.Buy(Cosmetics.IdWheelieLegend, eco, out cosMsg) == CosmeticBuyResult.NOT_FOR_SALE &&
+                  cosMsg.Contains("NOT FOR SALE"),
+                "grant-only tag cannot be bought cosMsg=" + cosMsg);
+            eco.AddCash(100);
+            Check(Cosmetics.Buy("skin_blue", eco, out cosMsg) == CosmeticBuyResult.BOUGHT &&
+                  eco.Cash == 0 && Cosmetics.IsOwned("skin_blue") && cosMsg.Contains("UNLOCKED"),
+                "skin purchase spends $100 and unlocks the skin");
+            Check(Cosmetics.Buy("skin_blue", eco, out cosMsg) == CosmeticBuyResult.ALREADY_OWNED &&
+                  cosMsg.Contains("ALREADY OWNED"),
+                "buying an owned skin returns ALREADY_OWNED");
+            eco.AddCash(150);
+            Check(Cosmetics.Buy(Cosmetics.IdMtbHelmet, eco, out cosMsg) == CosmeticBuyResult.BOUGHT &&
+                  eco.Cash == 0 && Cosmetics.IsOwned(Cosmetics.IdMtbHelmet),
+                "helmet purchase spends $150");
+            eco.AddCash(1500);
+            Check(Cosmetics.Buy(Cosmetics.IdColourWheel, eco, out cosMsg) == CosmeticBuyResult.BOUGHT &&
+                  eco.Cash == 0 && Cosmetics.IsOwned(Cosmetics.IdColourWheel),
+                "colour wheel purchase spends $1,500");
+
+            Check(!Cosmetics.Equip("skin_pink") && Cosmetics.ActiveTagId == "" && Cosmetics.ActiveHatId == "" && !Cosmetics.HasActiveSkin,
+                "unowned cosmetic cannot be equipped");
+            Cosmetics.Grant(Cosmetics.IdOwnerTag);
+            Check(Cosmetics.Equip(Cosmetics.IdOwnerTag) && Cosmetics.ActiveTagId == Cosmetics.IdOwnerTag &&
+                  Cosmetics.ActiveTagText == "OWNER",
+                "OWNER tag equips and reads back above the head");
+            Check(Cosmetics.Equip(Cosmetics.IdMtbHelmet) && Cosmetics.ActiveHatId == Cosmetics.IdMtbHelmet,
+                "MTB helmet equips into the hat slot");
+            Check(Cosmetics.Equip("skin_blue") && Cosmetics.HasActiveSkin &&
+                  ColorClose(Cosmetics.ActiveSkinColor, Cosmetics.Find("skin_blue").skinColor),
+                "blue skin equips and returns its exact colour");
+            Check(Cosmetics.Equip(Cosmetics.IdColourWheel) && Cosmetics.GetEquipped(CosmeticSection.SKIN) == Cosmetics.IdColourWheel,
+                "colour wheel equips into the skin slot");
+            Cosmetics.WheelHue = 0.33f;
+            Check(ColorClose(Cosmetics.ActiveSkinColor, Color.HSVToRGB(0.33f, 0.78f, 0.95f)),
+                "colour wheel live hue drives the active skin colour");
+            string equipBlob = Cosmetics.ExportEquipped();
+            Check(equipBlob == Cosmetics.IdOwnerTag + "|" + Cosmetics.IdMtbHelmet + "|" + Cosmetics.IdColourWheel + "|0.33",
+                "equipped blob exports tag|hat|skin|hue=" + equipBlob);
+            Cosmetics.ClearAll();
+            Check(!Cosmetics.ImportEquipped(equipBlob) && Cosmetics.GetEquipped(CosmeticSection.TAGS) == "",
+                "cloud equipped blob cannot apply an item the player does not own");
+            Check(Cosmetics.ImportOwnedCsv("tag_owner,hat_mtb,skin_colourwheel") &&
+                  Cosmetics.ImportEquipped(equipBlob) && Cosmetics.ActiveTagId == Cosmetics.IdOwnerTag &&
+                  Cosmetics.ActiveHatId == Cosmetics.IdMtbHelmet &&
+                  Cosmetics.GetEquipped(CosmeticSection.SKIN) == Cosmetics.IdColourWheel &&
+                  Mathf.Abs(Cosmetics.WheelHue - 0.33f) < 0.001f,
+                "cloud equipped blob restores tag, hat, skin and hue once owned");
+            Check(!Cosmetics.ImportEquipped(equipBlob), "second equipped import is a no-op");
+
+            // ---- COSMETICS UI: side button, tabs, locked rows, buying, colour wheel ----
+            Cosmetics.ClearAll();
+            eco.ResetProgress();
+            CosmeticsUI cosUi = Object.FindFirstObjectByType<CosmeticsUI>();
+            Transform cosPanelT = hudRoot != null ? hudRoot.Find("COSMETICS_PANEL") : null;
+            Check(cosUi != null && CosmeticsUI.Instance == cosUi && cosPanelT != null && cosUi.panel == cosPanelT.gameObject &&
+                  cosUi.openButton != null && cosUi.closeButton != null && cosUi.cashText != null &&
+                  cosUi.rows != null && cosUi.rows.Length == Cosmetics.Count &&
+                  cosUi.tagsTab != null && cosUi.hatsTab != null && cosUi.skinTab != null &&
+                  cosUi.hueRow != null && cosUi.hueSlider != null,
+                "COSMETICS component + panel + side button + tabs + rows wired");
+            Check(cosUi.openButton.GetComponentInChildren<Text>(true).text == "COSMETICS" &&
+                  ((RectTransform)cosUi.openButton.transform).anchorMin.x >= 0.99f &&
+                  ((RectTransform)cosUi.openButton.transform).anchoredPosition.x < 0f,
+                "COSMETICS side button sits on the right edge of the HUD");
+            Check(!cosPanelT.gameObject.activeSelf && !CosmeticsUI.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                "COSMETICS panel starts hidden");
+
+            cosUi.openButton.onClick.Invoke();
+            Check(cosUi.PanelOpen && CosmeticsUI.AnyModalOpen && CassNetworkUI.AnyModalOpen &&
+                  CassNetworkUI.BlocksGameplay && Cursor.lockState == CursorLockMode.None && Cursor.visible &&
+                  cosUi.cashText.text == "CASH  $0",
+                "side button opens COSMETICS modal, frees cursor and blocks gameplay");
+            Check(cosUi.ActiveSection == CosmeticSection.TAGS && cosUi.tagsContent.activeSelf &&
+                  !cosUi.hatsContent.activeSelf && !cosUi.skinContent.activeSelf &&
+                  ColorClose(cosUi.tagsTabImage.color, new Color(1f, 0.48f, 0.08f, 1f)) &&
+                  ColorClose(cosUi.hatsTabImage.color, new Color(0.20f, 0.20f, 0.26f, 1f)),
+                "COSMETICS opens on TAGS with orange active tab and grey inactive tabs");
+
+            CosmeticsUI.Row ownerRow = FindCosRow(cosUi, Cosmetics.IdOwnerTag);
+            CosmeticsUI.Row hatRow = FindCosRow(cosUi, Cosmetics.IdMtbHelmet);
+            CosmeticsUI.Row redRow = FindCosRow(cosUi, "skin_red");
+            CosmeticsUI.Row wheelRow = FindCosRow(cosUi, Cosmetics.IdColourWheel);
+            Check(ownerRow.button != null && ownerRow.stateText.text == "LOCKED" &&
+                  ownerRow.buttonLabel.text == "LOCKED" && !ownerRow.button.interactable &&
+                  ownerRow.idText.text == "ID: " + Cosmetics.IdOwnerTag &&
+                  ownerRow.nameText.text == "OWNER TAG",
+                "unowned tag row reads LOCKED and shows its PlayFab id");
+            Check(hatRow.button != null && hatRow.stateText.text == "$150" &&
+                  hatRow.buttonLabel.text == "BUY" && !hatRow.button.interactable &&
+                  redRow.stateText.text == "$100" && wheelRow.stateText.text == "$1,500" &&
+                  !cosUi.hueRow.activeSelf,
+                "unowned hat/skin rows show prices, BUY, and the hue row stays hidden");
+            cosUi.hatsTab.onClick.Invoke();
+            Check(cosUi.ActiveSection == CosmeticSection.HATS && cosUi.hatsContent.activeSelf &&
+                  !cosUi.tagsContent.activeSelf && !cosUi.skinContent.activeSelf,
+                "HATS tab shows only the hats content");
+            cosUi.skinTab.onClick.Invoke();
+            Check(cosUi.ActiveSection == CosmeticSection.SKIN && cosUi.skinContent.activeSelf &&
+                  !cosUi.hatsContent.activeSelf && !cosUi.tagsContent.activeSelf,
+                "SKIN tab shows only the skins content");
+            cosUi.tagsTab.onClick.Invoke();
+            Check(cosUi.ActiveSection == CosmeticSection.TAGS && cosUi.tagsContent.activeSelf,
+                "TAGS tab returns to the tag rows");
+
+            Check(Cosmetics.Grant(Cosmetics.IdOwnerTag) &&
+                  ownerRow.stateText.text == "OWNED" && ownerRow.buttonLabel.text == "EQUIP" &&
+                  ownerRow.button.interactable,
+                "granted OWNER tag row switches to OWNED / EQUIP");
+            ownerRow.button.onClick.Invoke();
+            Check(Cosmetics.ActiveTagId == Cosmetics.IdOwnerTag &&
+                  ownerRow.stateText.text == "WEARING" && ownerRow.buttonLabel.text == "UNEQUIP" &&
+                  cosUi.statusText.text.Contains("WEARING OWNER TAG"),
+                "tag row button equips OWNER and reports WEARING");
+            ownerRow.button.onClick.Invoke();
+            Check(Cosmetics.ActiveTagId == "" && ownerRow.stateText.text == "OWNED" &&
+                  ownerRow.buttonLabel.text == "EQUIP" && cosUi.statusText.text.Contains("TOOK OFF"),
+                "tag row button unequips OWNER again");
+
+            eco.AddCash(2000);
+            cosUi.Refresh();
+            Check(hatRow.button.interactable && hatRow.buttonLabel.text == "BUY" && cosUi.cashText.text == "CASH  $2,000",
+                "funded wallet enables the $150 helmet BUY row");
+            hatRow.button.onClick.Invoke();
+            Check(eco.Cash == 1850 && Cosmetics.IsOwned(Cosmetics.IdMtbHelmet) &&
+                  hatRow.stateText.text == "OWNED" && hatRow.buttonLabel.text == "EQUIP" &&
+                  cosUi.statusText.text.Contains("MTB HELMET UNLOCKED"),
+                "helmet row buys through the UI, spends $150 and unlocks");
+            hatRow.button.onClick.Invoke();
+            Check(Cosmetics.ActiveHatId == Cosmetics.IdMtbHelmet &&
+                  hatRow.stateText.text == "WEARING" && hatRow.buttonLabel.text == "UNEQUIP" &&
+                  cosUi.statusText.text.Contains("WEARING MTB HELMET"),
+                "helmet row equips after purchase");
+
+            cosUi.skinTab.onClick.Invoke();
+            Check(redRow.button.interactable && redRow.stateText.text == "$100" && redRow.buttonLabel.text == "BUY",
+                "funded wallet enables the $100 red skin BUY row");
+            redRow.button.onClick.Invoke();
+            Check(eco.Cash == 1750 && Cosmetics.IsOwned("skin_red") && redRow.stateText.text == "OWNED" &&
+                  redRow.buttonLabel.text == "EQUIP",
+                "red skin row buys through the UI and spends $100");
+            redRow.button.onClick.Invoke();
+            Check(Cosmetics.GetEquipped(CosmeticSection.SKIN) == "skin_red" && Cosmetics.HasActiveSkin &&
+                  ColorClose(Cosmetics.ActiveSkinColor, Cosmetics.Find("skin_red").skinColor) &&
+                  redRow.stateText.text == "WEARING",
+                "red skin row equips and applies its colour");
+            Check(wheelRow.button.interactable && wheelRow.stateText.text == "$1,500" &&
+                  wheelRow.buttonLabel.text == "BUY" && !cosUi.hueRow.activeSelf,
+                "colour wheel row is buyable at $1,500 with the hue row hidden");
+            wheelRow.button.onClick.Invoke();
+            Check(eco.Cash == 250 && Cosmetics.IsOwned(Cosmetics.IdColourWheel) &&
+                  cosUi.hueRow.activeSelf && wheelRow.stateText.text == "OWNED",
+                "colour wheel purchase unlocks and reveals the hue slider");
+            wheelRow.button.onClick.Invoke();
+            Check(Cosmetics.GetEquipped(CosmeticSection.SKIN) == Cosmetics.IdColourWheel &&
+                  cosUi.hueText.text.Contains("COLOUR WHEEL WORN"),
+                "colour wheel row equips the wheel skin");
+            cosUi.hueSlider.value = 120f;
+            Check(Mathf.Abs(Cosmetics.WheelHue - 120f / 360f) < 0.001f &&
+                  cosUi.hueText.text.Contains("HUE 120 DEG") &&
+                  ColorClose(cosUi.huePreview.color, Color.HSVToRGB(120f / 360f, 0.78f, 0.95f)),
+                "hue slider sets the live wheel hue and preview");
+
+            // ---- PLAYER COSMETICS: tag canvas, MTB helmet and skin on the rider ----
+            Check(Cosmetics.Equip(Cosmetics.IdOwnerTag) && Cosmetics.Equip(Cosmetics.IdMtbHelmet) &&
+                  Cosmetics.Equip("skin_red"),
+                "owner tag + helmet + red skin equipped for the 3D check");
+            PlayerCosmetics pcos = Object.FindFirstObjectByType<PlayerCosmetics>();
+            Check(pcos != null && pcos.modelRoot != null, "PLAYER carries a PlayerCosmetics renderer");
+            if (pcos != null && pcos.modelRoot != null)
+            {
+                pcos.EnsureBuilt();
+                pcos.Refresh(true);
+                Check(pcos.TagVisible && pcos.TagShownText == "OWNER" && pcos.HelmetVisible &&
+                      pcos.SkinApplied && ColorClose(pcos.ActiveSkinColorApplied, Cosmetics.Find("skin_red").skinColor),
+                    "PlayerCosmetics shows OWNER tag, helmet and red skin");
+                Transform cosRoot = pcos.modelRoot.Find("COSMETIC_ROOT");
+                Check(cosRoot != null && cosRoot.Find("COSMETIC_MTB_HELMET") != null &&
+                      cosRoot.Find("COSMETIC_MTB_HELMET").gameObject.activeSelf &&
+                      cosRoot.Find("COSMETIC_MTB_HELMET").GetComponentsInChildren<Renderer>(true).Length >= 4 &&
+                      cosRoot.Find("COSMETIC_TAG_CANVAS") != null &&
+                      cosRoot.Find("COSMETIC_TAG_CANVAS").gameObject.activeSelf,
+                    "cosmetic root carries the active helmet and tag canvas");
+                Text tagT = cosRoot != null ? cosRoot.Find("COSMETIC_TAG_CANVAS/TAG_TEXT").GetComponent<Text>() : null;
+                GradientTextEffect tagGrad = tagT != null ? tagT.GetComponent<GradientTextEffect>() : null;
+                Check(tagT != null && tagT.font == pcos.tagFont && tagGrad != null &&
+                      ColorClose(tagGrad.colorA, Cosmetics.Find(Cosmetics.IdOwnerTag).colorA) &&
+                      ColorClose(tagGrad.colorB, Cosmetics.Find(Cosmetics.IdOwnerTag).colorB) &&
+                      ColorClose(tagGrad.colorC, Cosmetics.Find(Cosmetics.IdOwnerTag).colorC),
+                    "tag text uses the Gorilla Tag font + OWNER gradient");
+                pcos.EnsureBuilt();
+                int cosRoots = 0;
+                foreach (Transform child in pcos.modelRoot) if (child.name == "COSMETIC_ROOT") cosRoots++;
+                Check(cosRoots == 1, "PlayerCosmetics builds exactly one COSMETIC_ROOT");
+                Check(Cosmetics.Equip(Cosmetics.IdColourWheel), "colour wheel equips for the skin check");
+                Cosmetics.WheelHue = 0.5f;
+                pcos.Refresh(true);
+                Check(ColorClose(pcos.ActiveSkinColorApplied, Color.HSVToRGB(0.5f, 0.78f, 0.95f)),
+                    "PlayerCosmetics applies the live colour-wheel hue");
+                Cosmetics.Unequip(CosmeticSection.TAGS);
+                Cosmetics.Unequip(CosmeticSection.HATS);
+                Cosmetics.Unequip(CosmeticSection.SKIN);
+                pcos.Refresh(true);
+                Check(!pcos.TagVisible && !pcos.HelmetVisible && !pcos.SkinApplied,
+                    "unequipping all cosmetics hides tag, helmet and skin");
+            }
+            Check(CosmeticsUI.CloseModalOnEscape() && !cosUi.PanelOpen && !CosmeticsUI.AnyModalOpen &&
+                  !CassNetworkUI.BlocksGameplay && !Cursor.visible,
+                "ESC closes COSMETICS, clears modal block and relocks the cursor");
+            cosUi.openButton.onClick.Invoke();
+            cosUi.closeButton.onClick.Invoke();
+            Check(!cosUi.PanelOpen && !CosmeticsUI.AnyModalOpen, "COSMETICS close button closes the panel");
+
+            // ---- QUESTS: daily / weekly / all-time, rewards, rollover, cloud blob ----
+            Quests.ClearAll();
+            eco.ResetProgress();
+            Check(Quests.DailyPool.Length == 12 && Quests.WeeklyPool.Length == 6 &&
+                  Quests.AllTimeDefs.Length == 5 && Quests.DailySlots == 3 && Quests.AllTimeLevels == 5,
+                "quest pools: 12 daily, 6 weekly, 5 all-time x 5 levels");
+            bool dailyDefsOk = Quests.DailyPool.Length == 12;
+            for (int i = 0; i < Quests.DailyPool.Length; i++)
+            {
+                QuestDef d = Quests.DailyPool[i];
+                dailyDefsOk &= !d.allTime && d.target > 0f && (d.rewardCash > 0 || d.rewardLevels > 0);
+            }
+            bool weeklyDefsOk = Quests.WeeklyPool.Length == 6;
+            for (int i = 0; i < Quests.WeeklyPool.Length; i++)
+            {
+                QuestDef d = Quests.WeeklyPool[i];
+                weeklyDefsOk &= !d.allTime && d.target > 0f && (d.rewardCash > 0 || d.rewardLevels > 0);
+            }
+            bool allTimeDefsOk = Quests.AllTimeDefs.Length == 5;
+            for (int i = 0; i < Quests.AllTimeDefs.Length; i++)
+            {
+                QuestDef d = Quests.AllTimeDefs[i];
+                allTimeDefsOk &= d.allTime && d.levels != null && d.levels.Length == 5 &&
+                                 d.levelCash != null && d.levelCash.Length == 5;
+                for (int l = 1; d.levels != null && l < d.levels.Length; l++)
+                    allTimeDefsOk &= d.levels[l] > d.levels[l - 1];
+            }
+            Check(dailyDefsOk && weeklyDefsOk && allTimeDefsOk,
+                "every quest def has a target, a reward, and five ascending all-time levels");
+            Check(Quests.DailyPool[0].RewardLabel == "+$150" && Quests.WeeklyPool[1].RewardLabel == "+2 LEVELS",
+                "quest reward labels read +$150 and +2 LEVELS");
+            Check(Quests.ProgressText(QuestMetric.DistanceMeters, 1500f, 3000f) == "1.5 / 3 KM" &&
+                  Quests.ProgressText(QuestMetric.CashEarned, 500f, 1000f) == "$500 / $1,000" &&
+                  Quests.ProgressText(QuestMetric.TopSpeedMps, 20f, 25f) == "72 / 90 KM/H",
+                "quest progress text formats distance, cash and speed");
+
+            QuestCard[] qd = Quests.GetDailyCards();
+            QuestCard qw = Quests.GetWeeklyCard();
+            AllTimeCard[] qa = Quests.GetAllTimeCards();
+            bool distinctDaily = qd.Length == 3;
+            for (int i = 0; i < qd.Length; i++)
+            {
+                distinctDaily &= qd[i].def != null && !qd[i].done && qd[i].progress <= 0.001f;
+                for (int j = i + 1; j < qd.Length; j++)
+                    distinctDaily &= qd[i].def != null && qd[j].def != null && qd[i].def.id != qd[j].def.id;
+            }
+            Check(distinctDaily, "fresh quest state rolls 3 distinct active daily quests at 0 progress");
+            Check(qw.def != null && qw.def.target > 0f && !qw.done && qw.progress <= 0.001f,
+                "fresh quest state rolls one active weekly quest");
+            bool allTimeFresh = qa.Length == 5;
+            for (int i = 0; i < qa.Length; i++)
+            {
+                allTimeFresh &= qa[i].def != null && qa[i].level == 0 && !qa[i].maxed &&
+                                Mathf.Approximately(qa[i].target, qa[i].def.levels[0]) &&
+                                Mathf.Abs(qa[i].current) <= 0.001f;
+            }
+            Check(allTimeFresh, "fresh quest state starts every all-time quest at level 1/5");
+
+            // Daily reward maths: drive a day that rolled an XP daily. XP has no
+            // all-time counterpart, so the wallet delta is exactly the daily reward.
+            QuestState qState = JsonUtility.FromJson<QuestState>(Quests.ExportStateJson());
+            int baseDay = qState.dayIndex, baseWeek = qState.weekIndex;
+            int xpDaily = -1;
+            QuestCard[] xpCards = null;
+            for (int d = 0; d < 45 && xpDaily < 0; d++)
+            {
+                Quests.DebugForceDay(baseDay + d, baseWeek);
+                QuestCard[] probe = Quests.GetDailyCards();
+                for (int i = 0; i < probe.Length; i++)
+                {
+                    if (probe[i].def != null && probe[i].def.metric == QuestMetric.XpEarned)
+                    {
+                        xpDaily = i;
+                        xpCards = probe;
+                        break;
+                    }
+                }
+            }
+            Check(xpDaily >= 0 && xpCards != null, "found a daily XP quest for exact reward check");
+            if (xpDaily >= 0 && xpCards != null)
+            {
+                eco.ResetProgress();
+                int qLvl0 = eco.Level;
+                int qCash0 = eco.Cash;
+                float qXp0 = eco.Xp;
+                QuestDef def = xpCards[xpDaily].def;
+                DriveQuestMetric(def.metric, def.target);
+                QuestCard done = Quests.GetDailyCards()[xpDaily];
+                int expectedCash = def.rewardCash + LevelUpCash(qLvl0, def.rewardLevels);
+                Check(done.done && done.progress >= def.target && eco.Level == qLvl0 + def.rewardLevels &&
+                      eco.Cash == qCash0 + expectedCash && Mathf.Abs(eco.Xp - (qXp0 + def.rewardXp)) < 0.01f,
+                    "daily completion pays exactly " + def.RewardLabel + " cash=" + eco.Cash +
+                    " level=" + eco.Level);
+            }
+
+            QuestState rollFrom = JsonUtility.FromJson<QuestState>(Quests.ExportStateJson());
+            DriveQuestMetric(QuestMetric.WheelieSeconds, 1f);
+            DriveQuestMetric(QuestMetric.Tricks, 1f);
+            DriveQuestMetric(QuestMetric.DistanceMeters, 10f);
+            DriveQuestMetric(QuestMetric.CashEarned, 10f);
+            DriveQuestMetric(QuestMetric.TopSpeedMps, 5f);
+            DriveQuestMetric(QuestMetric.XpEarned, 10f);
+            DriveQuestMetric(QuestMetric.WheelieCount, 1f);
+            bool dailyProgressed = false;
+            QuestCard[] progressed = Quests.GetDailyCards();
+            for (int i = 0; i < progressed.Length; i++) dailyProgressed |= progressed[i].progress > 0f;
+            Check(dailyProgressed, "riding activity advances the active daily quests");
+            Quests.DebugForceDay(rollFrom.dayIndex + 1, rollFrom.weekIndex);
+            QuestCard[] rolled = Quests.GetDailyCards();
+            bool rolledOk = rolled.Length == 3;
+            for (int i = 0; i < rolled.Length; i++)
+                rolledOk &= rolled[i].def != null && !rolled[i].done && rolled[i].progress <= 0.001f;
+            Check(rolledOk && Quests.GetWeeklyCard().def != null,
+                "next day re-rolls 3 fresh daily quests at 0 progress and keeps the weekly quest");
+
+            // Weekly reward maths: find a week whose weekly is XP and whose dailies
+            // are not XP, so nothing else pays during the drive.
+            QuestState wBase = JsonUtility.FromJson<QuestState>(Quests.ExportStateJson());
+            int wDay = wBase.dayIndex, wWeek = wBase.weekIndex;
+            bool weeklyFound = false;
+            for (int w = 0; w < 30; w++)
+            {
+                Quests.DebugForceDay(wDay, wWeek + w);
+                QuestCard[] dprobe = Quests.GetDailyCards();
+                bool dailyXp = false;
+                for (int i = 0; i < dprobe.Length; i++)
+                    dailyXp |= dprobe[i].def != null && dprobe[i].def.metric == QuestMetric.XpEarned;
+                QuestCard wp = Quests.GetWeeklyCard();
+                if (!dailyXp && wp.def != null && wp.def.metric == QuestMetric.XpEarned)
+                {
+                    weeklyFound = true;
+                    break;
+                }
+            }
+            Check(weeklyFound, "found a weekly XP quest for exact reward check");
+            if (weeklyFound)
+            {
+                eco.ResetProgress();
+                int qLvl0 = eco.Level;
+                int qCash0 = eco.Cash;
+                QuestDef wd = Quests.GetWeeklyCard().def;
+                DriveQuestMetric(wd.metric, wd.target);
+                QuestCard done = Quests.GetWeeklyCard();
+                int expectedCash = wd.rewardCash + LevelUpCash(qLvl0, wd.rewardLevels);
+                Check(done.done && eco.Level == qLvl0 + wd.rewardLevels && eco.Cash == qCash0 + expectedCash,
+                    "weekly completion pays exactly " + wd.RewardLabel + " cash=" + eco.Cash +
+                    " level=" + eco.Level);
+                QuestState wRoll = JsonUtility.FromJson<QuestState>(Quests.ExportStateJson());
+                Quests.DebugForceDay(wRoll.dayIndex, wRoll.weekIndex + 1);
+                QuestCard next = Quests.GetWeeklyCard();
+                Check(next.def != null && !next.done && next.progress <= 0.001f && next.target > 0f,
+                    "next week re-rolls one fresh weekly quest at 0 progress");
+            }
+
+            // All-time quests: 5 levels each, with the two tag unlocks at level 5.
+            Quests.ClearAll();
+            Cosmetics.ClearAll();
+            eco.ResetProgress();
+            Quests.TickRide(1800f, 0f, true);
+            AllTimeCard[] atWheel = Quests.GetAllTimeCards();
+            int wheelIdx = -1;
+            for (int i = 0; i < atWheel.Length; i++) if (atWheel[i].def.id == "at_wheelies") wheelIdx = i;
+            Check(wheelIdx >= 0 && atWheel[wheelIdx].level == 5 && atWheel[wheelIdx].maxed &&
+                  Cosmetics.IsOwned(Cosmetics.IdIronLegs) && Cosmetics.IsOwned(Cosmetics.IdWheelieLegend),
+                "WHEELIES all-time level 5 unlocks IRON LEGS (and 150 s WHEELIE LEGEND)");
+            Quests.ClearAll();
+            Cosmetics.ClearAll();
+            eco.ResetProgress();
+            Quests.TickRide(20000f, 5f, false);
+            AllTimeCard[] atDist = Quests.GetAllTimeCards();
+            int distIdx = -1;
+            for (int i = 0; i < atDist.Length; i++) if (atDist[i].def.id == "at_distance") distIdx = i;
+            Check(distIdx >= 0 && atDist[distIdx].level == 5 && atDist[distIdx].maxed &&
+                  Cosmetics.IsOwned(Cosmetics.IdRoadKing),
+                "DISTANCE all-time level 5 unlocks ROAD KING");
+            Quests.ClearAll();
+            Cosmetics.ClearAll();
+            Quests.TickRide(100f, 0f, true);
+            Check(!Cosmetics.IsOwned(Cosmetics.IdWheelieLegend), "100 s wheelie does not unlock WHEELIE LEGEND");
+            Quests.EndWheelieStreak();
+            Quests.TickRide(100f, 0f, true);
+            Check(!Cosmetics.IsOwned(Cosmetics.IdWheelieLegend), "EndWheelieStreak resets the 150 s continuous timer");
+            Quests.TickRide(50f, 0f, true);
+            Check(Cosmetics.IsOwned(Cosmetics.IdWheelieLegend) && Quests.CurrentWheelieStreak >= 149.9f,
+                "one continuous 150 s wheelie unlocks WHEELIE LEGEND");
+
+            // Quest state survives a cloud export/import and rejects malformed data.
+            Quests.ClearAll();
+            eco.ResetProgress();
+            for (int i = 0; i < 5; i++) Quests.AddTrick();
+            Quests.AddEarned(500f, 600f);
+            string questBlob = Quests.ExportStateJson();
+            AllTimeCard[] atBefore = Quests.GetAllTimeCards();
+            int trickIdx = -1;
+            for (int i = 0; i < atBefore.Length; i++) if (atBefore[i].def.id == "at_tricks") trickIdx = i;
+            Check(trickIdx >= 0 && atBefore[trickIdx].level >= 1, "TRICKSTER all-time level 1 advances on 5 tricks");
+            Quests.ClearAll();
+            Check(Quests.ImportStateJson(questBlob) && Quests.Lifetime(QuestMetric.Tricks) >= 5f &&
+                  Quests.Lifetime(QuestMetric.CashEarned) >= 500f && Quests.Lifetime(QuestMetric.XpEarned) >= 600f,
+                "cloud quest blob restores lifetime tricks, cash and XP");
+            AllTimeCard[] atAfter = Quests.GetAllTimeCards();
+            Check(trickIdx >= 0 && atAfter[trickIdx].level >= 1, "cloud quest blob restores all-time levels");
+            Check(!Quests.ImportStateJson(questBlob) && !Quests.ImportStateJson("not-json"),
+                "second import is a no-op and malformed quest JSON is rejected");
+
+            // ---- QUESTS UI: side button, tabs, cards, modal handoff and ESC ----
+            Quests.ClearAll();
+            eco.ResetProgress();
+            QuestsUI questsUi = Object.FindFirstObjectByType<QuestsUI>();
+            Transform questsPanelT = hudRoot != null ? hudRoot.Find("QUESTS_PANEL") : null;
+            Check(questsUi != null && QuestsUI.Instance == questsUi && questsPanelT != null &&
+                  questsUi.panel == questsPanelT.gameObject && questsUi.openButton != null &&
+                  questsUi.closeButton != null && questsUi.dailyCards != null && questsUi.dailyCards.Length == 3 &&
+                  questsUi.weeklyCard.root != null && questsUi.allTimeCards != null &&
+                  questsUi.allTimeCards.Length == 5,
+                "QUESTS component + panel + side button + 3 daily / 1 weekly / 5 all-time cards wired");
+            Check(questsUi.openButton.GetComponentInChildren<Text>(true).text == "QUESTS" &&
+                  ((RectTransform)questsUi.openButton.transform).anchorMin.x >= 0.99f &&
+                  ((RectTransform)questsUi.openButton.transform).anchoredPosition.x < 0f,
+                "QUESTS side button sits on the right edge of the HUD");
+            Check(!questsPanelT.gameObject.activeSelf && !QuestsUI.AnyModalOpen,
+                "QUESTS panel starts hidden");
+            questsUi.openButton.onClick.Invoke();
+            Check(questsUi.PanelOpen && QuestsUI.AnyModalOpen && CassNetworkUI.AnyModalOpen &&
+                  CassNetworkUI.BlocksGameplay && Cursor.lockState == CursorLockMode.None && Cursor.visible &&
+                  questsUi.ActiveTab == QuestsUI.Tab.DAILY && questsUi.dailyContent.activeSelf &&
+                  !questsUi.weeklyContent.activeSelf && !questsUi.allTimeContent.activeSelf,
+                "QUESTS opens on DAILY and blocks gameplay");
+            QuestCard[] qdUi = Quests.GetDailyCards();
+            Check(questsUi.dailyCards[0].root.activeSelf && questsUi.dailyCards[0].title.text == qdUi[0].def.title &&
+                  questsUi.dailyCards[0].progress.text == Quests.ProgressText(qdUi[0].def.metric, qdUi[0].progress, qdUi[0].target) &&
+                  questsUi.dailyCards[0].reward.text == "REWARD  " + qdUi[0].def.RewardLabel &&
+                  questsUi.dailyCards[0].state.text == "ACTIVE" &&
+                  ColorClose(questsUi.dailyTabImage.color, new Color(1f, 0.48f, 0.08f, 1f)),
+                "DAILY tab paints the live quest title, progress, reward and ACTIVE state");
+            questsUi.weeklyTab.onClick.Invoke();
+            QuestCard qwUi = Quests.GetWeeklyCard();
+            Check(questsUi.ActiveTab == QuestsUI.Tab.WEEKLY && questsUi.weeklyContent.activeSelf &&
+                  !questsUi.dailyContent.activeSelf && !questsUi.allTimeContent.activeSelf &&
+                  questsUi.weeklyCard.root.activeSelf && questsUi.weeklyCard.title.text == qwUi.def.title &&
+                  questsUi.weeklyCard.reward.text == "REWARD  " + qwUi.def.RewardLabel &&
+                  questsUi.weeklyCard.state.text == "THIS WEEK",
+                "WEEKLY tab shows the single live weekly quest and its reward");
+            questsUi.allTimeTab.onClick.Invoke();
+            AllTimeCard[] atUi = Quests.GetAllTimeCards();
+            bool allTimeUiOk = questsUi.ActiveTab == QuestsUI.Tab.ALLTIME && questsUi.allTimeContent.activeSelf &&
+                               !questsUi.dailyContent.activeSelf && !questsUi.weeklyContent.activeSelf;
+            for (int i = 0; i < questsUi.allTimeCards.Length && i < atUi.Length; i++)
+            {
+                allTimeUiOk &= questsUi.allTimeCards[i].root.activeSelf &&
+                               questsUi.allTimeCards[i].title.text == atUi[i].def.title &&
+                               questsUi.allTimeCards[i].state.text == "LEVEL 1/5";
+            }
+            Check(allTimeUiOk && questsUi.allTimeCards[0].reward.text.Contains("NEXT: +$100") &&
+                  questsUi.allTimeCards[0].progress.text.Contains("S"),
+                "ALL-TIME tab shows five LEVEL 1/5 cards with next-level cash");
+            cosUi.openButton.onClick.Invoke();
+            Check(!questsUi.PanelOpen && cosUi.PanelOpen && !QuestsUI.AnyModalOpen && CosmeticsUI.AnyModalOpen,
+                "opening COSMETICS closes the QUESTS modal");
+            questsUi.openButton.onClick.Invoke();
+            Check(questsUi.PanelOpen && !cosUi.PanelOpen && !CosmeticsUI.AnyModalOpen,
+                "opening QUESTS closes the COSMETICS modal");
+            Check(QuestsUI.CloseModalOnEscape() && !questsUi.PanelOpen && !QuestsUI.AnyModalOpen &&
+                  !CassNetworkUI.BlocksGameplay && !Cursor.visible,
+                "ESC closes QUESTS, clears modal block and relocks the cursor");
+            questsUi.openButton.onClick.Invoke();
+            questsUi.closeButton.onClick.Invoke();
+            Check(!questsUi.PanelOpen && !QuestsUI.AnyModalOpen, "QUESTS close button closes the panel");
+
+            // ---- PLAYFAB: cloud keys, cosmetics restore, inventory + CS balance ----
+            Cosmetics.ClearAll();
+            Quests.ClearAll();
+            PlayerPrefs.DeleteKey(CassNetwork.OwnerFlagPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.CashMirrorPrefKey);
+            Check(Cosmetics.Grant(Cosmetics.IdMtbHelmet) && Cosmetics.Equip(Cosmetics.IdMtbHelmet),
+                "cloud payload test owns + equips the MTB helmet");
+            Cosmetics.WheelHue = 0.25f;
+            PlayerPrefs.SetInt(CassNetwork.CashMirrorPrefKey, 123);
+            Dictionary<string, string> cloudPayload = CassNetwork.BuildCloudSaveData(456, 3, 7.5f);
+            Check(cloudPayload.Count == 8 &&
+                  cloudPayload[CassNetwork.CloudCashKey] == "456" &&
+                  cloudPayload[CassNetwork.CloudLevelKey] == "3" &&
+                  cloudPayload[CassNetwork.CloudXpKey] == "7.5" &&
+                  cloudPayload[CassNetwork.CloudCashMirrorKey] == "123" &&
+                  cloudPayload[CassNetwork.CloudCosmeticsKey] == Cosmetics.IdMtbHelmet &&
+                  cloudPayload[CassNetwork.CloudCosmeticEquipKey] == "|" + Cosmetics.IdMtbHelmet + "||0.25" &&
+                  cloudPayload[CassNetwork.CloudQuestsKey].Contains("dayIndex"),
+                "cloud save payload carries cash/level/xp/upgrades/cashmirror/cosmetics/equip/quests");
+
+            Cosmetics.ClearAll();
+            Quests.ClearAll();
+            string questCloud = Quests.ExportStateJson();
+            Dictionary<string, UserDataRecord> cosCloud = new Dictionary<string, UserDataRecord>
+            {
+                { "cosmetics", new UserDataRecord { Value = "tag_owner,hat_mtb,skin_red" } },
+                { "cosmeticequip", new UserDataRecord { Value = "tag_owner|hat_mtb|skin_red|0.42" } },
+                { "owner", new UserDataRecord { Value = "1" } },
+                { "quests", new UserDataRecord { Value = questCloud } }
+            };
+            int loadsBeforeCos = net.CloudLoadSuccesses;
+            InvokeArgs(onCloudDataLoaded, net, new GetUserDataResult { Data = cosCloud });
+            Check(net.CloudLoadSuccesses == loadsBeforeCos + 1 &&
+                  Cosmetics.IsOwned(Cosmetics.IdOwnerTag) && Cosmetics.IsOwned(Cosmetics.IdMtbHelmet) &&
+                  Cosmetics.IsOwned("skin_red") && Cosmetics.ActiveTagId == Cosmetics.IdOwnerTag &&
+                  Cosmetics.ActiveHatId == Cosmetics.IdMtbHelmet &&
+                  Cosmetics.GetEquipped(CosmeticSection.SKIN) == "skin_red" &&
+                  Mathf.Abs(Cosmetics.WheelHue - 0.42f) < 0.001f,
+                "PlayFab user data restores owner grant, cosmetics CSV and equipped blob");
+
+            eco.ResetProgress();
+            eco.AddCash(500);
+            PlayerPrefs.SetInt(CassNetwork.CashMirrorPrefKey, 500);
+            Cosmetics.ClearAll();
+            int grantsBeforeInv = net.InventoryGrants;
+            int readsBeforeInv = net.CurrencyBalanceReads;
+            MethodInfo onInventoryLoaded = typeof(CassNetwork).GetMethod("OnInventoryLoaded", BindingFlags.NonPublic | BindingFlags.Instance);
+            GetUserInventoryResult inv1 = new GetUserInventoryResult
+            {
+                Inventory = new List<ItemInstance>
+                {
+                    new ItemInstance { ItemId = Cosmetics.IdOwnerTag },
+                    new ItemInstance { ItemId = Cosmetics.IdMtbHelmet },
+                    new ItemInstance { ItemId = "not_a_cosmetic" }
+                },
+                VirtualCurrency = new Dictionary<string, int> { { CassNetwork.CashCurrencyCode, 800 } }
+            };
+            InvokeArgs(onInventoryLoaded, net, inv1);
+            Check(net.InventoryGrants == grantsBeforeInv + 2 &&
+                  Cosmetics.IsOwned(Cosmetics.IdOwnerTag) && Cosmetics.IsOwned(Cosmetics.IdMtbHelmet) &&
+                  !Cosmetics.IsOwned("not_a_cosmetic") && eco.Cash == 800 &&
+                  PlayerPrefs.GetInt(CassNetwork.CashMirrorPrefKey, -1) == 800 &&
+                  net.LastCashBalance == 800 && net.CurrencyBalanceReads == readsBeforeInv + 1 &&
+                  net.CashSyncStatus == "CS BALANCE 800",
+                "PlayFab inventory grants unlock cosmetics and folds the CS grant into the wallet");
+            GetUserInventoryResult inv2 = new GetUserInventoryResult
+            {
+                Inventory = new List<ItemInstance>(),
+                VirtualCurrency = new Dictionary<string, int> { { CassNetwork.CashCurrencyCode, 650 } }
+            };
+            InvokeArgs(onInventoryLoaded, net, inv2);
+            Check(eco.Cash == 650 && PlayerPrefs.GetInt(CassNetwork.CashMirrorPrefKey, -1) == 650 &&
+                  net.LastCashBalance == 650,
+                "a lower PlayFab CS balance subtracts the mirror delta from the wallet");
+            InvokeArgs(onInventoryLoaded, net, new GetUserInventoryResult
+            {
+                Inventory = new List<ItemInstance>(),
+                VirtualCurrency = new Dictionary<string, int>()
+            });
+            Check(net.CashSyncStatus == "CS NO BALANCE YET",
+                "missing CS balance reports CS NO BALANCE YET");
+
+            PlayerPrefs.DeleteKey(CassNetwork.CashMirrorPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.OwnerFlagPrefKey);
+            eco.ResetProgress();
+            Cosmetics.ClearAll();
+            Quests.ClearAll();
 
             // ---- CITY MAP minimap HUD + remote player markers ----
             Check(mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null,
@@ -3240,6 +3909,56 @@ namespace CassPrototype.EditorTools
             }
             for (int i = 0; i < envRoots.Length; i++) if (envRoots[i] != null) envRoots[i].SetActive(on);
             Physics.SyncTransforms();
+        }
+
+        static CosmeticsUI.Row FindCosRow(CosmeticsUI ui, string id)
+        {
+            if (ui == null || ui.rows == null) return default(CosmeticsUI.Row);
+            for (int i = 0; i < ui.rows.Length; i++)
+                if (ui.rows[i].id == id) return ui.rows[i];
+            return default(CosmeticsUI.Row);
+        }
+
+        static bool ColorClose(Color a, Color b, float eps = 0.004f)
+        {
+            return Mathf.Abs(a.r - b.r) <= eps && Mathf.Abs(a.g - b.g) <= eps &&
+                   Mathf.Abs(a.b - b.b) <= eps && Mathf.Abs(a.a - b.a) <= eps;
+        }
+
+        static int LevelUpCash(int startLevel, int levels)
+        {
+            int total = 0;
+            for (int i = 1; i <= levels; i++) total += 50 * (startLevel + i);
+            return total;
+        }
+
+        static void DriveQuestMetric(QuestMetric metric, float amount)
+        {
+            switch (metric)
+            {
+                case QuestMetric.WheelieSeconds:
+                    Quests.TickRide(amount, 0f, true);
+                    break;
+                case QuestMetric.Tricks:
+                    for (int i = 0; i < Mathf.RoundToInt(amount); i++) Quests.AddTrick();
+                    break;
+                case QuestMetric.DistanceMeters:
+                    // Slow speed keeps the speed all-time quest out of a distance test.
+                    Quests.TickRide(amount / 5f, 5f, false);
+                    break;
+                case QuestMetric.CashEarned:
+                    Quests.AddEarned(amount, 0f);
+                    break;
+                case QuestMetric.TopSpeedMps:
+                    Quests.TickRide(0.001f, amount, false);
+                    break;
+                case QuestMetric.XpEarned:
+                    Quests.AddEarned(0f, amount);
+                    break;
+                case QuestMetric.WheelieCount:
+                    for (int i = 0; i < Mathf.RoundToInt(amount); i++) Quests.AddWheelieStart();
+                    break;
+            }
         }
 
         static Key CharToKey(char c)

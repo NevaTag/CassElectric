@@ -45,7 +45,10 @@ namespace CassPrototype
         public const byte PositionEventCode = 43;
         public const byte ScooterEventCode = 44;
         public const string CustomIdPrefKey = "cass.playfab.customid";
+        public const string LegacyCustomIdPrefKey = "cass.playfab.customid.legacy";
+        public const string DeviceIdPrefKey = "cass.device.id";
         public const string PlayFabIdPrefKey = "cass.playfab.id";
+        public const string OwnerFlagPrefKey = "cass.owner";
         public const string CloudCashKey = "cash";
         public const string CloudLevelKey = "level";
         public const string CloudXpKey = "xp";
@@ -53,9 +56,14 @@ namespace CassPrototype
         // this device pushed, so two devices can never double-count the same cash.
         public const string CloudUpgradesKey = "upgrades";
         public const string CloudCashMirrorKey = "cashmirror";
-        // PlayFab virtual currency the wallet mirrors. Create it in
-        // Game Manager > Economy > Currency with exactly this code.
-        public const string CashCurrencyCode = "CASH";
+        // Cosmetics owned CSV, worn set (tag|hat|skin|hue), and the quest state blob.
+        public const string CloudCosmeticsKey = "cosmetics";
+        public const string CloudCosmeticEquipKey = "cosmeticequip";
+        public const string CloudQuestsKey = "quests";
+        public const string CloudOwnerKey = "owner";
+        // PlayFab virtual currency the wallet mirrors. PlayFab currency codes are
+        // exactly two uppercase letters - create CS in Game Manager > Economy > Currency.
+        public const string CashCurrencyCode = "CS";
         public const string CashMirrorPrefKey = "cass.playfab.cashmirror";
 
         // One room member's latest broadcast transform, consumed by the HUD minimap and
@@ -127,13 +135,18 @@ namespace CassPrototype
         public int CashSyncPushes { get; private set; }
         public int CashSyncFailures { get; private set; }
         public int LastCashSynced { get; private set; }
+        public int LastCashBalance { get; private set; }
+        public int InventoryGrants { get; private set; }
+        public int CurrencyBalanceReads { get; private set; }
         public string CashSyncStatus { get; private set; } = "OFFLINE";
         public string LastLoginError { get; private set; } = "";
         public bool LoginBlockedByPlayerCreation { get; private set; }
         public bool VoiceMuted { get; private set; }
-        // Persisted device id: generated once on first run and reused for every login,
-        // so LoginWithCustomID always resolves to the same PlayFab account.
+        // Persisted device-locked id: derived from SystemInfo.deviceUniqueIdentifier so
+        // every launch (and cache clear with the same browser/device) resolves to the
+        // SAME PlayFab account, instead of minting a fresh random player per visit.
         public string CustomId { get { return GetOrCreateCustomId(); } }
+        public bool IsDeviceLockedId { get { return IsDeviceIdAvailable(); } }
         public bool HasLinkedAccount
         {
             get
@@ -160,6 +173,8 @@ namespace CassPrototype
         public event Action<int, float, int> CloudProgressReceived; // level, xp, cash
         public event Action CloudProgressEmpty;
         public event Action<bool> CloudSaveCompleted;
+        // Latest PlayFab virtual-currency (CS) balance read on login, or after a grant.
+        public event Action<int> CloudCashBalanceReceived;
 
         bool callbacksRegistered;
         bool voiceAttached;
@@ -181,6 +196,14 @@ namespace CassPrototype
         int pendingCashSync;
         int cashInFlightValue;
         bool cashCurrencyMissing;
+        int currencyCheckInFlight;
+        // Photon auto-reconnect: a dropped socket (tab backgrounded, Wi-Fi blip) is
+        // re-dialled and the last room is rejoined instead of stranding the player.
+        bool reconnectPending;
+        float reconnectTimer;
+        int reconnectAttempts;
+        string lastRoom = "";
+        bool rejoinOnMaster;
 
         static readonly RaiseEventOptions OthersOnly = new RaiseEventOptions { Receivers = ReceiverGroup.Others };
 
@@ -217,6 +240,7 @@ namespace CassPrototype
         {
             if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
             {
+                TickReconnect();
                 if (RemotePlayers.Count > 0) RemotePlayers.Clear();
                 if (RemoteScooters.Count > 0) RemoteScooters.Clear();
                 positionSendTimer = 0f;
@@ -392,11 +416,51 @@ namespace CassPrototype
             return name;
         }
 
+        // Device-locked custom id: "CASS-" + 16 hex of SHA-256(deviceUniqueIdentifier).
+        // Same PC + browser profile always maps to the same PlayFab player; the old
+        // random per-run id is moved aside to LegacyCustomIdPrefKey rather than reused.
+        static string DeriveDeviceCustomId()
+        {
+            string raw = null;
+            try { raw = SystemInfo.deviceUniqueIdentifier; }
+            catch (Exception) { raw = null; }
+            if (string.IsNullOrEmpty(raw)) return null;
+            raw = raw.Trim();
+            if (raw.Length < 4 || string.Equals(raw, "n/a", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(raw, "unknown", StringComparison.OrdinalIgnoreCase))
+                return null;
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("cass-prototype|" + raw));
+                System.Text.StringBuilder sb = new System.Text.StringBuilder("CASS-");
+                for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        bool IsDeviceIdAvailable()
+        {
+            return !string.IsNullOrEmpty(DeriveDeviceCustomId());
+        }
+
         string GetOrCreateCustomId()
         {
-            string id = PlayerPrefs.GetString(CustomIdPrefKey, "");
-            if (!string.IsNullOrEmpty(id)) return id;
-            id = "CASS-" + Guid.NewGuid().ToString("N").Substring(0, 16);
+            string deviceId = DeriveDeviceCustomId();
+            string stored = PlayerPrefs.GetString(CustomIdPrefKey, "");
+            if (!string.IsNullOrEmpty(deviceId))
+            {
+                if (!string.Equals(stored, deviceId, StringComparison.Ordinal))
+                {
+                    if (!string.IsNullOrEmpty(stored))
+                        PlayerPrefs.SetString(LegacyCustomIdPrefKey, stored);
+                    PlayerPrefs.SetString(DeviceIdPrefKey, SystemInfo.deviceUniqueIdentifier);
+                    PlayerPrefs.SetString(CustomIdPrefKey, deviceId);
+                    PlayerPrefs.Save();
+                }
+                return deviceId;
+            }
+            if (!string.IsNullOrEmpty(stored)) return stored;
+            string id = "CASS-" + Guid.NewGuid().ToString("N").Substring(0, 16);
             PlayerPrefs.SetString(CustomIdPrefKey, id);
             PlayerPrefs.Save();
             return id;
@@ -445,6 +509,8 @@ namespace CassPrototype
                 SetStatus("OFFLINE - AUTO CONNECT OFF");
                 return;
             }
+            // Register BEFORE the PlayFab call so an early Photon callback is never missed.
+            RegisterCallbacks();
             // PlayFab cloud sync only needs the PlayFab title id; Photon rooms need both ids.
             if (IsPlayFabConfigured)
                 LoginPlayFab();
@@ -467,7 +533,6 @@ namespace CassPrototype
                 return;
             }
 
-            RegisterCallbacks();
             ConnectPhoton();
         }
 
@@ -631,6 +696,30 @@ namespace CassPrototype
                 Debug.Log("[CASS] PlayFab store parts restored: " + extra.Value);
             }
 
+            // Cosmetics: grants made as PlayFab inventory items or as the "cosmetics"
+            // user-data CSV both land in the local owned list. The owner flag unlocks
+            // the OWNER tag for the shop owner's account.
+            if (data != null && data.TryGetValue(CloudCosmeticsKey, out extra) && extra != null &&
+                Cosmetics.ImportOwnedCsv(extra.Value))
+            {
+                Debug.Log("[CASS] PlayFab cosmetics restored: " + extra.Value);
+            }
+            if (data != null && data.TryGetValue(CloudCosmeticEquipKey, out extra) && extra != null &&
+                Cosmetics.ImportEquipped(extra.Value))
+            {
+                Debug.Log("[CASS] PlayFab cosmetics equipped set restored: " + extra.Value);
+            }
+            bool ownerFlag = PlayerPrefs.GetInt(OwnerFlagPrefKey, 0) == 1;
+            if (data != null && data.TryGetValue(CloudOwnerKey, out extra) && extra != null && extra.Value != null)
+                ownerFlag = extra.Value.Trim() == "1" || string.Equals(extra.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+            if (ownerFlag) Cosmetics.Grant(Cosmetics.IdOwnerTag);
+
+            if (data != null && data.TryGetValue(CloudQuestsKey, out extra) && extra != null &&
+                Quests.ImportStateJson(extra.Value))
+            {
+                Debug.Log("[CASS] PlayFab quest state restored.");
+            }
+
             int level, cash;
             float xp;
             if (TryParseCloudProgress(data, out level, out xp, out cash))
@@ -645,6 +734,11 @@ namespace CassPrototype
                 Debug.Log("[CASS] PlayFab account has no saved progress yet - uploading local save.");
                 CloudProgressEmpty?.Invoke();
             }
+
+            // After the save merge: pull the inventory, which also returns every
+            // virtual-currency balance (CS grants land in the wallet via the event)
+            // and unlocks any cosmetic items granted to the player.
+            RequestInventory();
             RaiseState();
         }
 
@@ -720,19 +814,29 @@ namespace CassPrototype
             return true;
         }
 
+        // Builds the user-data payload for one progress save. Kept separate from the
+        // API call so the smoke test can assert every key without a live account.
+        public static Dictionary<string, string> BuildCloudSaveData(int cash, int level, float xp)
+        {
+            return new Dictionary<string, string>
+            {
+                { CloudCashKey, Mathf.Max(0, cash).ToString(CultureInfo.InvariantCulture) },
+                { CloudLevelKey, Mathf.Max(1, level).ToString(CultureInfo.InvariantCulture) },
+                { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) },
+                { CloudUpgradesKey, ScooterUpgrades.ExportOwnedCsv() },
+                { CloudCashMirrorKey, Mathf.Max(0, PlayerPrefs.GetInt(CashMirrorPrefKey, 0)).ToString(CultureInfo.InvariantCulture) },
+                { CloudCosmeticsKey, Cosmetics.ExportOwnedCsv() },
+                { CloudCosmeticEquipKey, Cosmetics.ExportEquipped() },
+                { CloudQuestsKey, Quests.ExportStateJson() }
+            };
+        }
+
         void SendCloudSave(int cash, int level, float xp)
         {
             saveInFlight = true;
             UpdateUserDataRequest request = new UpdateUserDataRequest
             {
-                Data = new Dictionary<string, string>
-                {
-                    { CloudCashKey, Mathf.Max(0, cash).ToString(CultureInfo.InvariantCulture) },
-                    { CloudLevelKey, Mathf.Max(1, level).ToString(CultureInfo.InvariantCulture) },
-                    { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) },
-                    { CloudUpgradesKey, ScooterUpgrades.ExportOwnedCsv() },
-                    { CloudCashMirrorKey, Mathf.Max(0, PlayerPrefs.GetInt(CashMirrorPrefKey, 0)).ToString(CultureInfo.InvariantCulture) }
-                },
+                Data = BuildCloudSaveData(cash, level, xp),
                 Permission = UserDataPermission.Public
             };
             PlayFabClientAPI.UpdateUserData(request, OnCloudSaveSuccess, OnCloudSaveError);
@@ -888,6 +992,64 @@ namespace CassPrototype
             PlayerPrefs.Save();
         }
 
+        // ---------------- PlayFab balance + inventory reads ----------------
+
+        // The client GetUserInventory result carries both the player's inventory and
+        // every virtual-currency balance, so one round-trip reads the CS balance and
+        // unlocks any granted cosmetics.
+        public void RequestInventory()
+        {
+            if (!IsPlayFabLoggedIn) return;
+            PlayFabClientAPI.GetUserInventory(new GetUserInventoryRequest(), OnInventoryLoaded, OnInventoryError);
+        }
+
+        void OnInventoryLoaded(GetUserInventoryResult result)
+        {
+            if (result == null) return;
+            int grants = 0;
+            if (result.Inventory != null)
+            {
+                for (int i = 0; i < result.Inventory.Count; i++)
+                {
+                    ItemInstance item = result.Inventory[i];
+                    if (item == null || string.IsNullOrEmpty(item.ItemId)) continue;
+                    if (Cosmetics.Find(item.ItemId) == null) continue;
+                    if (Cosmetics.Grant(item.ItemId)) grants++;
+                }
+            }
+            if (grants > 0)
+            {
+                InventoryGrants += grants;
+                Debug.Log("[CASS] PlayFab inventory unlocked " + grants + " cosmetic(s).");
+            }
+            int balance;
+            if (result.VirtualCurrency != null)
+            {
+                CurrencyBalanceReads++;
+                if (result.VirtualCurrency.TryGetValue(CashCurrencyCode, out balance))
+                {
+                    LastCashBalance = balance;
+                    cashCurrencyMissing = false;
+                    CashSyncStatus = CashCurrencyCode + " BALANCE " + balance;
+                    Debug.Log("[CASS] PlayFab " + CashCurrencyCode + " balance=" + balance);
+                    CloudCashBalanceReceived?.Invoke(balance);
+                }
+                else
+                {
+                    // No CS entry yet: the currency either has zero grants or was never
+                    // created. The next SyncCash call reports which one it is.
+                    CashSyncStatus = CashCurrencyCode + " NO BALANCE YET";
+                }
+            }
+            if (grants > 0) RaiseState();
+        }
+
+        void OnInventoryError(PlayFabError error)
+        {
+            Debug.LogWarning("[CASS] PlayFab inventory read failed: " +
+                             (error != null ? error.GenerateErrorReport() : "unknown error"));
+        }
+
         void ConnectPhoton()
         {
             if (!OnlineEnabled) return;
@@ -903,6 +1065,14 @@ namespace CassPrototype
 
             if (string.IsNullOrEmpty(PhotonNetwork.NickName)) PhotonNetwork.NickName = LocalPlayerName;
 
+            // WebGL has no raw UDP socket: dial wss:// (port 443) directly instead of
+            // handing the browser a UDP protocol and waiting for the fallback.
+            ConnectionProtocol protocol = ConnectionProtocol.Udp;
+            bool webgl = false;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            webgl = true;
+            protocol = ConnectionProtocol.WebSocketSecure;
+#endif
             AppSettings app = new AppSettings
             {
                 AppIdRealtime = photonAppId.Trim(),
@@ -910,8 +1080,8 @@ namespace CassPrototype
                 AppVersion = string.IsNullOrEmpty(appVersion) ? "1.0" : appVersion,
                 UseNameServer = true,
                 FixedRegion = "",
-                Protocol = ConnectionProtocol.Udp,
-                EnableProtocolFallback = true,
+                Protocol = protocol,
+                EnableProtocolFallback = !webgl,
                 NetworkLogging = DebugLevel.ERROR,
                 AuthMode = AuthModeOption.Auth
             };
@@ -921,6 +1091,9 @@ namespace CassPrototype
                 PhotonNetwork.PhotonServerSettings.AppSettings = app;
                 PhotonNetwork.PhotonServerSettings.StartInOfflineMode = false;
             }
+            // Keep the Photon receive pump alive while the tab is hidden; without it a
+            // backgrounded browser tab misses pings and gets disconnected by the server.
+            PhotonNetwork.KeepAliveInBackground = 60f;
 
             connecting = true;
             SetStatus("CONNECTING TO PHOTON...");
@@ -929,6 +1102,61 @@ namespace CassPrototype
             {
                 connecting = false;
                 SetStatus("PHOTON CONNECT FAILED");
+            }
+        }
+
+        // Dial again after a drop. Backs off 1.5s -> 10s and remembers the room that
+        // was joined so the player lands back with the same crew.
+        void TickReconnect()
+        {
+            if (!reconnectPending) return;
+            if (!AutoConnectEnabled || !autoConnect || !OnlineEnabled) return;
+            if (PhotonNetwork.InRoom) { reconnectPending = false; return; }
+            ClientState state = PhotonNetwork.NetworkClientState;
+            if (state != ClientState.Disconnected && state != ClientState.PeerCreated) return;
+            reconnectTimer -= Time.unscaledDeltaTime;
+            if (reconnectTimer > 0f) return;
+            reconnectAttempts++;
+            reconnectTimer = Mathf.Min(10f, 1.5f * reconnectAttempts);
+            rejoinOnMaster = !string.IsNullOrEmpty(lastRoom);
+            Debug.Log("[CASS] Photon auto-reconnect attempt " + reconnectAttempts +
+                      (rejoinOnMaster ? " -> " + lastRoom : ""));
+            ConnectPhoton();
+        }
+
+        // ---------------- Photon callbacks ----------------
+
+        public void OnConnected()
+        {
+            connecting = true;
+        }
+
+        public void OnConnectedToMaster()
+        {
+            connecting = false;
+            Debug.Log("[CASS] Photon connected to master.");
+            if (!PhotonNetwork.InRoom) SetStatus("ONLINE - CHOOSE A ROOM");
+            if (rejoinOnMaster && !string.IsNullOrEmpty(lastRoom) && !PhotonNetwork.InRoom)
+            {
+                rejoinOnMaster = false;
+                pendingRoom = lastRoom;
+                pendingRandom = false;
+            }
+            ExecutePending();
+        }
+
+        public void OnDisconnected(DisconnectCause cause)
+        {
+            connecting = false;
+            pendingRandom = false;
+            Debug.LogWarning("[CASS] Photon disconnected: " + cause);
+            SetStatus("DISCONNECTED (" + cause + ") - RECONNECTING");
+            // Retry unless we are shutting down or never wanted a connection at all.
+            if (AutoConnectEnabled && autoConnect && OnlineEnabled)
+            {
+                reconnectPending = true;
+                reconnectAttempts = 0;
+                reconnectTimer = 1.5f;
             }
         }
 
@@ -1239,30 +1467,6 @@ namespace CassPrototype
             if (StateChanged != null) StateChanged();
         }
 
-        // ---------------- Photon callbacks ----------------
-
-        public void OnConnected()
-        {
-            connecting = true;
-        }
-
-        public void OnConnectedToMaster()
-        {
-            connecting = false;
-            Debug.Log("[CASS] Photon connected to master.");
-            if (!PhotonNetwork.InRoom) SetStatus("ONLINE - CHOOSE A ROOM");
-            ExecutePending();
-        }
-
-        public void OnDisconnected(DisconnectCause cause)
-        {
-            connecting = false;
-            pendingRoom = null;
-            pendingRandom = false;
-            Debug.LogWarning("[CASS] Photon disconnected: " + cause);
-            SetStatus("DISCONNECTED (" + cause + ")");
-        }
-
         public void OnRegionListReceived(RegionHandler regionHandler) { }
         public void OnCustomAuthenticationResponse(Dictionary<string, object> data) { }
         public void OnCustomAuthenticationFailed(string debugMessage)
@@ -1287,6 +1491,9 @@ namespace CassPrototype
             positionSendTimer = 0f;
             pruneTimer = 0f;
             string code = RoomCode;
+            lastRoom = code;
+            reconnectPending = false;
+            reconnectAttempts = 0;
             Debug.Log("[CASS] Photon joined room " + code + ".");
             SetStatus("IN ROOM " + code);
             AddSystemLine("JOINED ROOM " + code);
@@ -1320,6 +1527,7 @@ namespace CassPrototype
             }
             else
             {
+                lastRoom = "";
                 SetStatus("ONLINE - CHOOSE A ROOM");
             }
         }
