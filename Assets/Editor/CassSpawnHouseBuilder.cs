@@ -14,9 +14,13 @@ namespace CassPrototype.EditorTools
     //     INTERIOR   bed, TV, sofa, coffee table, dining table, kitchen, wardrobe
     //     LIGHTS     warm point lights so the interior reads at night
     //
-    // The player and the G4 are moved into bay 0 and the front door respectively, and
-    // a CassScooterSpawner root is wired so every lobby member gets their own bay.
-    // Idempotent: the old SPAWN_HOUSE is destroyed and rebuilt every run.
+    // Dimensions live in CassSpawnLayout. The doors are sized for a mounted G4
+    // (3.2 m wide x 3.2 m tall front door, 8 m x 3.4 m garage roller door) and
+    // the rooms are 4.4 m tall so a 2.2 m rider never clips the ceiling.
+    // The player and the G4 are moved into bay 0 and the front door respectively,
+    // and a CassScooterSpawner root is wired so every lobby member gets their bay.
+    // Idempotent: the old SPAWN_HOUSE is destroyed and rebuilt every run, while
+    // unrelated scene roots (including hand-added cubes) are left untouched.
     public static class CassSpawnHouseBuilder
     {
         const string ScenePath = "Assets/Scenes/SampleScene.unity";
@@ -70,6 +74,7 @@ namespace CassPrototype.EditorTools
             Debug.Log("[CASS] SPAWN HOUSE built groundY=" + gy.ToString("0.0000") +
                       " renderers=" + renderers + " colliders=" + colliders +
                       " bays=" + CassSpawnLayout.GarageSlotCount +
+                      " door=" + (CassSpawnLayout.FrontDoorXMax - CassSpawnLayout.FrontDoorXMin).ToString("0.0") + "x" + CassSpawnLayout.FrontDoorH.ToString("0.0") +
                       " playerSpawn=" + CassSpawnLayout.PlayerSpawnFor(0).ToString("0.00") +
                       " scooterBay0=" + CassSpawnLayout.GarageSlotGround(0).ToString("0.00"));
         }
@@ -141,41 +146,50 @@ namespace CassPrototype.EditorTools
             Box("SHELL_CEILING", new Vector3((x0 + x1) * 0.5f, top + 0.05f, (z0 + z1) * 0.5f),
                 new Vector3(x1 - x0, 0.10f, z1 - z0), matTrim);
 
-            // South wall: front door + two front windows.
+            // South wall: wide front doorway + two big front windows.
             WallRun("SHELL_WALL_S", true, x0, x1, z0, gy, top, matWall,
-                Opening(20.6f, 22.2f, gy + 1.20f, gy + 2.40f),
-                Opening(23.0f, 24.4f, gy, gy + 2.20f),
-                Opening(26.6f, 28.2f, gy + 1.20f, gy + 2.40f));
+                Opening(21.4f, 23.4f, gy + 1.30f, gy + 2.90f),
+                Opening(CassSpawnLayout.FrontDoorXMin, CassSpawnLayout.FrontDoorXMax, gy, gy + CassSpawnLayout.FrontDoorH),
+                Opening(29.4f, 31.4f, gy + 1.30f, gy + 2.90f));
 
             // North wall: bedroom window.
             WallRun("SHELL_WALL_N", true, x0, x1, z1, gy, top, matWall,
-                Opening(22.2f, 24.6f, gy + 1.20f, gy + 2.40f));
+                Opening(24.5f, 28.5f, gy + 1.30f, gy + 2.90f));
 
-            // East wall: living room window.
+            // East wall: living room + bedroom windows.
             WallRun("SHELL_WALL_E", false, z0, z1, x1, gy, top, matWall,
-                Opening(5.0f, 6.6f, gy + 1.20f, gy + 2.40f));
+                Opening(6.0f, 8.0f, gy + 1.30f, gy + 2.90f),
+                Opening(14.5f, 16.5f, gy + 1.30f, gy + 2.90f));
 
             // West wall is shared with the garage; solid.
             WallRun("SHELL_WALL_W", false, z0, z1, x0, gy, top, matWall);
 
-            // Bedroom partition with a doorway.
+            // Bedroom partition with a wide doorway.
             WallRun("SHELL_PARTITION", true, x0, x1, CassSpawnLayout.PartitionZ, gy, top, matWall,
-                Opening(26.8f, 28.4f, gy, gy + 2.10f));
+                Opening(28.2f, 30.8f, gy, gy + 3.0f));
 
             // Window glass + trim.
-            WindowX("SHELL_WIN_S1", 20.6f, 22.2f, z0, gy + 1.20f, gy + 2.40f, -1f);
-            WindowX("SHELL_WIN_S2", 26.6f, 28.2f, z0, gy + 1.20f, gy + 2.40f, -1f);
-            WindowX("SHELL_WIN_N1", 22.2f, 24.6f, z1, gy + 1.20f, gy + 2.40f, +1f);
-            WindowZ("SHELL_WIN_E1", 5.0f, 6.6f, x1, gy + 1.20f, gy + 2.40f, +1f);
+            WindowX("SHELL_WIN_S1", 21.4f, 23.4f, z0, gy + 1.30f, gy + 2.90f, -1f);
+            WindowX("SHELL_WIN_S2", 29.4f, 31.4f, z0, gy + 1.30f, gy + 2.90f, -1f);
+            WindowX("SHELL_WIN_N1", 24.5f, 28.5f, z1, gy + 1.30f, gy + 2.90f, +1f);
+            WindowZ("SHELL_WIN_E1", 6.0f, 8.0f, x1, gy + 1.30f, gy + 2.90f, +1f);
+            WindowZ("SHELL_WIN_E2", 14.5f, 16.5f, x1, gy + 1.30f, gy + 2.90f, +1f);
 
-            // Front door frame + a door swung open into the room.
-            Box("SHELL_DOOR_FRAME_L", new Vector3(22.93f, gy + 1.10f, z0), new Vector3(0.14f, 2.24f, 0.30f), matTrim);
-            Box("SHELL_DOOR_FRAME_R", new Vector3(24.47f, gy + 1.10f, z0), new Vector3(0.14f, 2.24f, 0.30f), matTrim);
-            Box("SHELL_DOOR_FRAME_T", new Vector3(23.7f, gy + 2.26f, z0), new Vector3(1.68f, 0.14f, 0.30f), matTrim);
-            // Hinged on the west jamb and parked flat along the door jamb, so the leaf
-            // clears both the spawn line and the living-room sofa.
-            Box("SHELL_DOOR_PANEL", new Vector3(23.06f, gy + 1.08f, z0 + 0.78f),
-                new Vector3(1.36f, 2.12f, 0.07f), matDoor, true, 0f, 90f);
+            // Front doorway frame sized to the opening in CassSpawnLayout.
+            float dx0 = CassSpawnLayout.FrontDoorXMin, dx1 = CassSpawnLayout.FrontDoorXMax;
+            float dcx = (dx0 + dx1) * 0.5f;
+            float dh = CassSpawnLayout.FrontDoorH;
+            Box("SHELL_DOOR_FRAME_L", new Vector3(dx0 - 0.08f, gy + dh * 0.5f, z0), new Vector3(0.16f, dh, 0.32f), matTrim);
+            Box("SHELL_DOOR_FRAME_R", new Vector3(dx1 + 0.08f, gy + dh * 0.5f, z0), new Vector3(0.16f, dh, 0.32f), matTrim);
+            Box("SHELL_DOOR_FRAME_T", new Vector3(dcx, gy + dh + 0.08f, z0), new Vector3(dx1 - dx0 + 0.32f, 0.16f, 0.32f), matTrim);
+
+            // Double doors folded flat against the interior wall either side of the
+            // opening. Visual only: they must never shrink the 3.2 m passage.
+            float leafW = 1.50f, leafH = dh - 0.10f;
+            Box("SHELL_DOOR_PANEL_L", new Vector3(dx0 - leafW * 0.5f - 0.06f, gy + leafH * 0.5f, z0 + 0.17f),
+                new Vector3(leafW, leafH, 0.07f), matDoor, false);
+            Box("SHELL_DOOR_PANEL_R", new Vector3(dx1 + leafW * 0.5f + 0.06f, gy + leafH * 0.5f, z0 + 0.17f),
+                new Vector3(leafW, leafH, 0.07f), matDoor, false, 0f, 0f);
 
             // Gable roof: ridge east-west at the house centre.
             float ridgeZ = (z0 + z1) * 0.5f;
@@ -209,7 +223,7 @@ namespace CassPrototype.EditorTools
             Box("GARAGE_FLOOR", new Vector3((x0 + x1) * 0.5f, gy + 0.01f, (z0 + z1) * 0.5f),
                 new Vector3(x1 - x0, 0.02f, z1 - z0), matSide);
 
-            // South wall with the roller door opening.
+            // South wall with the wide, tall roller door opening.
             WallRun("GARAGE_WALL_S", true, x0, x1, z0, gy, top, matWall,
                 Opening(CassSpawnLayout.GarageDoorXMin, CassSpawnLayout.GarageDoorXMax, gy, gy + CassSpawnLayout.GarageDoorH));
 
@@ -226,129 +240,148 @@ namespace CassPrototype.EditorTools
             Box("GARAGE_PARAPET_W", new Vector3(x0 + 0.10f, top + 0.22f, (z0 + z1) * 0.5f),
                 new Vector3(0.20f, 0.30f, z1 - z0), matRoof);
 
+            float dmin = CassSpawnLayout.GarageDoorXMin, dmax = CassSpawnLayout.GarageDoorXMax;
+            float dh = CassSpawnLayout.GarageDoorH;
+
             // Roller door, rolled up above the opening.
-            Box("GARAGE_DOOR_ROLL", new Vector3((CassSpawnLayout.GarageDoorXMin + CassSpawnLayout.GarageDoorXMax) * 0.5f,
-                    gy + CassSpawnLayout.GarageDoorH + 0.16f, z0),
-                new Vector3(CassSpawnLayout.GarageDoorXMax - CassSpawnLayout.GarageDoorXMin, 0.30f, 0.24f), matMetal, false);
-            Box("GARAGE_DOOR_TRACK_L", new Vector3(CassSpawnLayout.GarageDoorXMin + 0.04f, gy + CassSpawnLayout.GarageDoorH + 0.15f, z0),
-                new Vector3(0.10f, 0.44f, 0.30f), matMetal, false);
-            Box("GARAGE_DOOR_TRACK_R", new Vector3(CassSpawnLayout.GarageDoorXMax - 0.04f, gy + CassSpawnLayout.GarageDoorH + 0.15f, z0),
-                new Vector3(0.10f, 0.44f, 0.30f), matMetal, false);
+            Box("GARAGE_DOOR_ROLL", new Vector3((dmin + dmax) * 0.5f, gy + dh + 0.20f, z0),
+                new Vector3(dmax - dmin, 0.34f, 0.26f), matMetal, false);
+            Box("GARAGE_DOOR_TRACK_L", new Vector3(dmin + 0.05f, gy + dh + 0.18f, z0),
+                new Vector3(0.12f, 0.50f, 0.32f), matMetal, false);
+            Box("GARAGE_DOOR_TRACK_R", new Vector3(dmax - 0.05f, gy + dh + 0.18f, z0),
+                new Vector3(0.12f, 0.50f, 0.32f), matMetal, false);
 
             // Bay markings so each player can see their own slot.
             for (int i = 0; i < CassSpawnLayout.GarageSlotCount; i++)
             {
                 Vector3 bay = CassSpawnLayout.GarageSlotGround(i);
                 Box("GARAGE_BAY_" + i, new Vector3(bay.x, gy + 0.025f, bay.z),
-                    new Vector3(1.10f, 0.01f, 2.00f), matTrim, false);
+                    new Vector3(1.35f, 0.01f, 2.30f), matTrim, false);
             }
 
             // Workbench along the north wall, clear of the back row of bays.
-            Box("GARAGE_BENCH", new Vector3(12.4f, gy + 0.88f, 12.6f), new Vector3(3.6f, 0.10f, 0.66f), matDoor);
-            Box("GARAGE_BENCH_LEG_A", new Vector3(10.8f, gy + 0.44f, 12.6f), new Vector3(0.10f, 0.88f, 0.60f), matDoor);
-            Box("GARAGE_BENCH_LEG_B", new Vector3(14.0f, gy + 0.44f, 12.6f), new Vector3(0.10f, 0.88f, 0.60f), matDoor);
+            float benchZ = z1 - 0.48f, benchX = x0 + 3.5f;
+            Box("GARAGE_BENCH", new Vector3(benchX, gy + 0.95f, benchZ), new Vector3(4.8f, 0.10f, 0.70f), matDoor);
+            Box("GARAGE_BENCH_LEG_A", new Vector3(benchX - 2.25f, gy + 0.47f, benchZ), new Vector3(0.12f, 0.94f, 0.64f), matDoor);
+            Box("GARAGE_BENCH_LEG_B", new Vector3(benchX + 2.25f, gy + 0.47f, benchZ), new Vector3(0.12f, 0.94f, 0.64f), matDoor);
         }
 
         // ---------------- exterior ----------------
 
         static void BuildExterior()
         {
-            float x0 = CassSpawnLayout.GarageMinX, x1 = CassSpawnLayout.GarageMaxX;
+            float gx0 = CassSpawnLayout.GarageMinX, gx1 = CassSpawnLayout.GarageMaxX;
+            float hx0 = CassSpawnLayout.HouseMinX, hx1 = CassSpawnLayout.HouseMaxX;
+            float hz0 = CassSpawnLayout.HouseMinZ;
 
-            Box("EXT_DRIVEWAY", new Vector3((x0 + x1) * 0.5f, gy + 0.01f, 1.0f), new Vector3(x1 - x0, 0.02f, 6.0f), matAsphalt);
-            Box("EXT_PATH", new Vector3(24.2f, gy + 0.01f, 0.45f), new Vector3(2.6f, 0.02f, 4.9f), matSide);
-            Box("EXT_PORCH", new Vector3(24.2f, gy + 0.07f, 2.6f), new Vector3(3.6f, 0.14f, 0.8f), matSide);
-            Box("EXT_PORCH_ROOF", new Vector3(24.2f, gy + 2.56f, 2.4f), new Vector3(4.0f, 0.12f, 1.3f), matRoof);
-            Box("EXT_PORCH_POST_L", new Vector3(22.4f, gy + 1.28f, 1.95f), new Vector3(0.14f, 2.56f, 0.14f), matTrim);
-            Box("EXT_PORCH_POST_R", new Vector3(26.0f, gy + 1.28f, 1.95f), new Vector3(0.14f, 2.56f, 0.14f), matTrim);
+            // Driveway runs from the roller door to the street sidewalk edge (z=-2).
+            float driveCenterZ = (-2f + CassSpawnLayout.GarageMinZ) * 0.5f;
+            float driveDepth = CassSpawnLayout.GarageMinZ + 2f;
+            Box("EXT_DRIVEWAY", new Vector3((gx0 + gx1) * 0.5f, gy + 0.01f, driveCenterZ),
+                new Vector3(gx1 - gx0, 0.02f, driveDepth), matAsphalt);
+
+            // Front path to the doorway.
+            float doorCx = (CassSpawnLayout.FrontDoorXMin + CassSpawnLayout.FrontDoorXMax) * 0.5f;
+            Box("EXT_PATH", new Vector3(doorCx, gy + 0.01f, driveCenterZ),
+                new Vector3(3.4f, 0.02f, driveDepth), matSide);
+
+            // Porch step + roof + posts.
+            Box("EXT_PORCH", new Vector3(doorCx, gy + 0.07f, hz0 - 0.55f),
+                new Vector3(4.8f, 0.14f, 1.10f), matSide);
+            Box("EXT_PORCH_ROOF", new Vector3(doorCx, gy + 3.52f, hz0 - 0.85f),
+                new Vector3(5.2f, 0.12f, 1.9f), matRoof);
+            Box("EXT_PORCH_POST_L", new Vector3(doorCx - 2.35f, gy + 1.72f, hz0 - 1.45f),
+                new Vector3(0.16f, 3.44f, 0.16f), matTrim);
+            Box("EXT_PORCH_POST_R", new Vector3(doorCx + 2.35f, gy + 1.72f, hz0 - 1.45f),
+                new Vector3(0.16f, 3.44f, 0.16f), matTrim);
 
             // Hedges framing the path, and a low garden wall along the garage drive.
-            Box("EXT_HEDGE_A", new Vector3(20.6f, gy + 0.30f, 2.4f), new Vector3(1.4f, 0.60f, 0.7f), matHedge);
-            Box("EXT_HEDGE_B", new Vector3(27.9f, gy + 0.30f, 2.4f), new Vector3(1.4f, 0.60f, 0.7f), matHedge);
-            Box("EXT_HEDGE_C", new Vector3(19.7f, gy + 0.30f, 0.6f), new Vector3(0.7f, 0.60f, 1.6f), matHedge);
-            Box("EXT_HEDGE_D", new Vector3(31.0f, gy + 0.30f, 1.4f), new Vector3(0.7f, 0.60f, 1.6f), matHedge);
-            Box("EXT_GARDEN_WALL", new Vector3(9.6f, gy + 0.22f, 1.0f), new Vector3(0.24f, 0.44f, 6.0f), matSide);
+            Box("EXT_HEDGE_A", new Vector3(doorCx - 3.6f, gy + 0.35f, hz0 - 1.15f), new Vector3(1.6f, 0.70f, 0.80f), matHedge);
+            Box("EXT_HEDGE_B", new Vector3(doorCx + 3.6f, gy + 0.35f, hz0 - 1.15f), new Vector3(1.6f, 0.70f, 0.80f), matHedge);
+            Box("EXT_HEDGE_C", new Vector3(hx0 + 0.55f, gy + 0.35f, hz0 - 2.2f), new Vector3(0.75f, 0.70f, 1.7f), matHedge);
+            Box("EXT_HEDGE_D", new Vector3(hx1 - 0.6f, gy + 0.35f, hz0 - 1.9f), new Vector3(0.75f, 0.70f, 1.7f), matHedge);
+            Box("EXT_GARDEN_WALL", new Vector3(gx0 - 0.5f, gy + 0.24f, -0.2f), new Vector3(0.24f, 0.48f, 3.2f), matSide);
 
             // Porch light fixtures (the lights themselves live in BuildLights).
-            Box("EXT_LAMP_A", new Vector3(22.7f, gy + 2.20f, 2.95f), new Vector3(0.16f, 0.24f, 0.16f), matMetal, false);
-            Box("EXT_LAMP_B", new Vector3(25.7f, gy + 2.20f, 2.95f), new Vector3(0.16f, 0.24f, 0.16f), matMetal, false);
+            Box("EXT_LAMP_A", new Vector3(doorCx - 1.9f, gy + 2.88f, hz0 - 0.16f), new Vector3(0.16f, 0.26f, 0.12f), matMetal, false);
+            Box("EXT_LAMP_B", new Vector3(doorCx + 1.9f, gy + 2.88f, hz0 - 0.16f), new Vector3(0.16f, 0.26f, 0.12f), matMetal, false);
         }
 
         // ---------------- interior ----------------
 
         static void BuildInterior()
         {
-            // Living room: sofa faces the TV wall.
-            Box("INT_SOFA_BASE", new Vector3(24.0f, gy + 0.30f, 7.15f), new Vector3(3.2f, 0.30f, 1.10f), matFabric);
-            Box("INT_SOFA_BACK", new Vector3(24.0f, gy + 0.66f, 7.60f), new Vector3(3.2f, 0.78f, 0.22f), matFabric);
-            Box("INT_SOFA_ARM_L", new Vector3(22.50f, gy + 0.55f, 7.15f), new Vector3(0.22f, 0.50f, 1.10f), matFabric);
-            Box("INT_SOFA_ARM_R", new Vector3(25.50f, gy + 0.55f, 7.15f), new Vector3(0.22f, 0.50f, 1.10f), matFabric);
-            Box("INT_SOFA_CUSHION_A", new Vector3(23.35f, gy + 0.50f, 7.05f), new Vector3(1.30f, 0.14f, 0.90f), matFabric);
-            Box("INT_SOFA_CUSHION_B", new Vector3(24.65f, gy + 0.50f, 7.05f), new Vector3(1.30f, 0.14f, 0.90f), matFabric);
+            // Living room: sofa faces the TV wall on the bedroom partition.
+            Box("INT_SOFA_BASE", new Vector3(26.4f, gy + 0.33f, 8.90f), new Vector3(3.80f, 0.35f, 1.25f), matFabric);
+            Box("INT_SOFA_BACK", new Vector3(26.4f, gy + 0.75f, 9.45f), new Vector3(3.80f, 0.95f, 0.24f), matFabric);
+            Box("INT_SOFA_ARM_L", new Vector3(24.38f, gy + 0.62f, 8.90f), new Vector3(0.24f, 0.60f, 1.25f), matFabric);
+            Box("INT_SOFA_ARM_R", new Vector3(28.42f, gy + 0.62f, 8.90f), new Vector3(0.24f, 0.60f, 1.25f), matFabric);
+            Box("INT_SOFA_CUSHION_A", new Vector3(25.50f, gy + 0.56f, 8.78f), new Vector3(1.50f, 0.16f, 1.00f), matFabric);
+            Box("INT_SOFA_CUSHION_B", new Vector3(27.30f, gy + 0.56f, 8.78f), new Vector3(1.50f, 0.16f, 1.00f), matFabric);
 
-            Box("INT_RUG", new Vector3(24.0f, gy + 0.04f, 8.55f), new Vector3(3.6f, 0.02f, 1.50f), matBed, false);
+            Box("INT_RUG", new Vector3(26.4f, gy + 0.04f, 10.35f), new Vector3(4.4f, 0.02f, 2.0f), matBed, false);
 
-            Box("INT_COFFEE_TOP", new Vector3(24.0f, gy + 0.41f, 8.45f), new Vector3(2.0f, 0.06f, 0.80f), matDoor);
-            Box("INT_COFFEE_LEG_A", new Vector3(23.15f, gy + 0.20f, 8.10f), new Vector3(0.08f, 0.40f, 0.08f), matDoor, false);
-            Box("INT_COFFEE_LEG_B", new Vector3(24.85f, gy + 0.20f, 8.10f), new Vector3(0.08f, 0.40f, 0.08f), matDoor, false);
-            Box("INT_COFFEE_LEG_C", new Vector3(23.15f, gy + 0.20f, 8.80f), new Vector3(0.08f, 0.40f, 0.08f), matDoor, false);
-            Box("INT_COFFEE_LEG_D", new Vector3(24.85f, gy + 0.20f, 8.80f), new Vector3(0.08f, 0.40f, 0.08f), matDoor, false);
+            Box("INT_COFFEE_TOP", new Vector3(26.4f, gy + 0.44f, 10.35f), new Vector3(2.40f, 0.06f, 0.95f), matDoor);
+            Box("INT_COFFEE_LEG_A", new Vector3(25.35f, gy + 0.21f, 9.95f), new Vector3(0.08f, 0.42f, 0.08f), matDoor, false);
+            Box("INT_COFFEE_LEG_B", new Vector3(27.45f, gy + 0.21f, 9.95f), new Vector3(0.08f, 0.42f, 0.08f), matDoor, false);
+            Box("INT_COFFEE_LEG_C", new Vector3(25.35f, gy + 0.21f, 10.75f), new Vector3(0.08f, 0.42f, 0.08f), matDoor, false);
+            Box("INT_COFFEE_LEG_D", new Vector3(27.45f, gy + 0.21f, 10.75f), new Vector3(0.08f, 0.42f, 0.08f), matDoor, false);
 
-            // TV wall: stand, panel, emissive screen.
-            Box("INT_TV_STAND", new Vector3(25.6f, gy + 0.25f, 9.34f), new Vector3(3.2f, 0.50f, 0.44f), matDoor);
-            Box("INT_TV_PANEL", new Vector3(25.6f, gy + 1.02f, 9.46f), new Vector3(2.5f, 1.42f, 0.08f), matMetal);
-            Box("INT_TV_SCREEN", new Vector3(25.6f, gy + 1.02f, 9.41f), new Vector3(2.32f, 1.24f, 0.03f), matGlass, false);
-            Box("INT_TV_SOUNDBAR", new Vector3(25.6f, gy + 0.56f, 9.38f), new Vector3(1.6f, 0.12f, 0.16f), matMetal, false);
+            // TV wall: stand, panel, emissive screen against the partition.
+            Box("INT_TV_STAND", new Vector3(26.4f, gy + 0.28f, 12.12f), new Vector3(3.40f, 0.56f, 0.46f), matDoor);
+            Box("INT_TV_PANEL", new Vector3(26.4f, gy + 1.25f, 12.24f), new Vector3(2.90f, 1.62f, 0.08f), matMetal);
+            Box("INT_TV_SCREEN", new Vector3(26.4f, gy + 1.25f, 12.185f), new Vector3(2.70f, 1.44f, 0.03f), matGlass, false);
+            Box("INT_TV_SOUNDBAR", new Vector3(26.4f, gy + 0.62f, 12.08f), new Vector3(1.80f, 0.13f, 0.16f), matMetal, false);
 
-            // Dining table + two chairs.
-            Box("INT_TABLE_TOP", new Vector3(29.1f, gy + 0.75f, 6.10f), new Vector3(2.6f, 0.08f, 1.80f), matDoor);
-            Box("INT_TABLE_LEG_A", new Vector3(28.0f, gy + 0.37f, 5.35f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
-            Box("INT_TABLE_LEG_B", new Vector3(30.2f, gy + 0.37f, 5.35f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
-            Box("INT_TABLE_LEG_C", new Vector3(28.0f, gy + 0.37f, 6.85f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
-            Box("INT_TABLE_LEG_D", new Vector3(30.2f, gy + 0.37f, 6.85f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
+            // Dining table + two chairs (east side of the living room).
+            Box("INT_TABLE_TOP", new Vector3(31.0f, gy + 0.78f, 7.70f), new Vector3(2.60f, 0.08f, 1.80f), matDoor);
+            Box("INT_TABLE_LEG_A", new Vector3(30.0f, gy + 0.37f, 7.00f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
+            Box("INT_TABLE_LEG_B", new Vector3(32.0f, gy + 0.37f, 7.00f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
+            Box("INT_TABLE_LEG_C", new Vector3(30.0f, gy + 0.37f, 8.40f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
+            Box("INT_TABLE_LEG_D", new Vector3(32.0f, gy + 0.37f, 8.40f), new Vector3(0.10f, 0.74f, 0.10f), matDoor, false);
 
-            Chair("INT_CHAIR_A", 27.35f, 5.60f, 0f);
-            Chair("INT_CHAIR_B", 27.35f, 6.60f, 0f);
+            Chair("INT_CHAIR_A", 29.05f, 7.25f, 0f);
+            Chair("INT_CHAIR_B", 29.05f, 8.15f, 0f);
 
             // Kitchen run along the east wall.
-            Box("INT_KITCHEN_BASE", new Vector3(31.10f, gy + 0.44f, 4.80f), new Vector3(0.92f, 0.88f, 3.20f), matTrim);
-            Box("INT_KITCHEN_TOP", new Vector3(31.10f, gy + 0.91f, 4.80f), new Vector3(1.00f, 0.06f, 3.26f), matMetal, false);
-            Box("INT_KITCHEN_UPPER", new Vector3(31.30f, gy + 1.90f, 4.80f), new Vector3(0.54f, 0.80f, 3.20f), matTrim);
-            Box("INT_FRIDGE", new Vector3(31.00f, gy + 0.92f, 8.90f), new Vector3(1.20f, 1.84f, 0.86f), matMetal);
+            Box("INT_KITCHEN_BASE", new Vector3(33.10f, gy + 0.46f, 4.60f), new Vector3(0.92f, 0.92f, 3.60f), matTrim);
+            Box("INT_KITCHEN_TOP", new Vector3(33.10f, gy + 0.95f, 4.60f), new Vector3(1.00f, 0.06f, 3.66f), matMetal, false);
+            Box("INT_KITCHEN_UPPER", new Vector3(33.30f, gy + 2.20f, 4.60f), new Vector3(0.54f, 1.20f, 3.60f), matTrim);
+            Box("INT_FRIDGE", new Vector3(33.05f, gy + 1.05f, 11.20f), new Vector3(1.10f, 2.10f, 0.95f), matMetal);
 
             // Bedroom.
-            Box("INT_BED_FRAME", new Vector3(29.2f, gy + 0.22f, 11.80f), new Vector3(3.2f, 0.44f, 2.80f), matDoor);
-            Box("INT_BED_MATTRESS", new Vector3(29.2f, gy + 0.55f, 11.80f), new Vector3(3.06f, 0.22f, 2.68f), matBed);
-            Box("INT_BED_PILLOW", new Vector3(28.7f, gy + 0.70f, 12.75f), new Vector3(1.30f, 0.16f, 0.60f), matTrim);
-            Box("INT_BED_HEADBOARD", new Vector3(29.2f, gy + 0.60f, 13.28f), new Vector3(3.2f, 1.20f, 0.16f), matDoor);
-            Box("INT_NIGHTSTAND", new Vector3(27.05f, gy + 0.27f, 12.90f), new Vector3(0.80f, 0.54f, 0.70f), matDoor);
-            Box("INT_WARDROBE", new Vector3(19.95f, gy + 1.10f, 11.40f), new Vector3(1.10f, 2.20f, 3.00f), matDoor);
-            Box("INT_WARDROBE_DOOR", new Vector3(20.52f, gy + 1.10f, 11.40f), new Vector3(0.05f, 2.04f, 2.80f), matTrim, false);
+            Box("INT_BED_FRAME", new Vector3(29.0f, gy + 0.24f, 16.50f), new Vector3(3.40f, 0.48f, 3.00f), matDoor);
+            Box("INT_BED_MATTRESS", new Vector3(29.0f, gy + 0.59f, 16.50f), new Vector3(3.26f, 0.22f, 2.88f), matBed);
+            Box("INT_BED_PILLOW", new Vector3(28.4f, gy + 0.75f, 17.55f), new Vector3(1.40f, 0.16f, 0.65f), matTrim);
+            Box("INT_BED_HEADBOARD", new Vector3(29.0f, gy + 0.65f, 18.08f), new Vector3(3.40f, 1.30f, 0.16f), matDoor);
+            Box("INT_NIGHTSTAND", new Vector3(26.50f, gy + 0.29f, 17.75f), new Vector3(0.85f, 0.58f, 0.75f), matDoor);
+            Box("INT_WARDROBE", new Vector3(21.05f, gy + 1.30f, 15.50f), new Vector3(1.20f, 2.60f, 3.80f), matDoor);
+            Box("INT_WARDROBE_DOOR", new Vector3(21.67f, gy + 1.30f, 15.50f), new Vector3(0.05f, 2.44f, 3.60f), matTrim, false);
         }
 
         static void Chair(string name, float x, float z, float yaw)
         {
-            Box(name + "_SEAT", new Vector3(x, gy + 0.45f, z), new Vector3(0.48f, 0.08f, 0.48f), matDoor, true, 0f, yaw);
-            Box(name + "_BACK", new Vector3(x - 0.21f, gy + 0.72f, z), new Vector3(0.07f, 0.50f, 0.46f), matDoor, true, 0f, yaw);
-            Box(name + "_LEG_A", new Vector3(x - 0.18f, gy + 0.21f, z - 0.18f), new Vector3(0.06f, 0.42f, 0.06f), matDoor, false);
-            Box(name + "_LEG_B", new Vector3(x + 0.18f, gy + 0.21f, z - 0.18f), new Vector3(0.06f, 0.42f, 0.06f), matDoor, false);
-            Box(name + "_LEG_C", new Vector3(x - 0.18f, gy + 0.21f, z + 0.18f), new Vector3(0.06f, 0.42f, 0.06f), matDoor, false);
-            Box(name + "_LEG_D", new Vector3(x + 0.18f, gy + 0.21f, z + 0.18f), new Vector3(0.06f, 0.42f, 0.06f), matDoor, false);
+            Box(name + "_SEAT", new Vector3(x, gy + 0.47f, z), new Vector3(0.52f, 0.09f, 0.52f), matDoor, true, 0f, yaw);
+            Box(name + "_BACK", new Vector3(x - 0.24f, gy + 0.78f, z), new Vector3(0.08f, 0.55f, 0.50f), matDoor, true, 0f, yaw);
+            Box(name + "_LEG_A", new Vector3(x - 0.20f, gy + 0.22f, z - 0.20f), new Vector3(0.06f, 0.44f, 0.06f), matDoor, false);
+            Box(name + "_LEG_B", new Vector3(x + 0.20f, gy + 0.22f, z - 0.20f), new Vector3(0.06f, 0.44f, 0.06f), matDoor, false);
+            Box(name + "_LEG_C", new Vector3(x - 0.20f, gy + 0.22f, z + 0.20f), new Vector3(0.06f, 0.44f, 0.06f), matDoor, false);
+            Box(name + "_LEG_D", new Vector3(x + 0.20f, gy + 0.22f, z + 0.20f), new Vector3(0.06f, 0.44f, 0.06f), matDoor, false);
         }
 
         // ---------------- lights ----------------
 
         static void BuildLights()
         {
-            PointLight("LIGHT_LIVING", new Vector3(25.4f, gy + 2.90f, 6.20f), 9.0f, 1.7f);
-            PointLight("LIGHT_BEDROOM", new Vector3(25.2f, gy + 2.90f, 11.60f), 8.0f, 1.3f);
-            PointLight("LIGHT_GARAGE", new Vector3(14.7f, gy + 2.72f, 8.50f), 12.0f, 1.5f);
-            PointLight("LIGHT_PORCH", new Vector3(24.2f, gy + 2.30f, 2.30f), 7.0f, 1.2f);
+            PointLight("LIGHT_LIVING", new Vector3(26.4f, gy + 4.15f, 6.80f), 12.0f, 1.9f);
+            PointLight("LIGHT_BEDROOM", new Vector3(27.2f, gy + 4.15f, 15.80f), 10.0f, 1.5f);
+            PointLight("LIGHT_GARAGE", new Vector3(15.2f, gy + 3.72f, 8.50f), 15.0f, 1.8f);
+            PointLight("LIGHT_PORCH", new Vector3(26.4f, gy + 3.34f, 0.50f), 8.0f, 1.3f);
 
             // Fixture shells so the lights read as lamps, not floating glow.
-            Box("LIGHT_LIVING_FIXTURE", new Vector3(25.4f, gy + 3.02f, 6.20f), new Vector3(0.46f, 0.08f, 0.46f), matTrim, false);
-            Box("LIGHT_BEDROOM_FIXTURE", new Vector3(25.2f, gy + 3.02f, 11.60f), new Vector3(0.40f, 0.08f, 0.40f), matTrim, false);
-            Box("LIGHT_GARAGE_FIXTURE", new Vector3(14.7f, gy + 2.86f, 8.50f), new Vector3(1.20f, 0.06f, 0.20f), matTrim, false);
+            Box("LIGHT_LIVING_FIXTURE", new Vector3(26.4f, gy + 4.28f, 6.80f), new Vector3(0.50f, 0.08f, 0.50f), matTrim, false);
+            Box("LIGHT_BEDROOM_FIXTURE", new Vector3(27.2f, gy + 4.28f, 15.80f), new Vector3(0.44f, 0.08f, 0.44f), matTrim, false);
+            Box("LIGHT_GARAGE_FIXTURE", new Vector3(15.2f, gy + 3.88f, 8.50f), new Vector3(1.40f, 0.06f, 0.22f), matTrim, false);
         }
 
         static void PointLight(string name, Vector3 position, float range, float intensity)

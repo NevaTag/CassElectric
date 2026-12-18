@@ -21,26 +21,26 @@ namespace CassPrototype
 
         // ---- garage: attached to the house's west wall, roller door facing the street ----
         public const float GarageMinX = 10.2f;
-        public const float GarageMaxX = 19.2f;
-        public const float GarageMinZ = 4.0f;
-        public const float GarageMaxZ = 13.0f;
-        public const float GarageWallH = 3.0f;
-        public const float GarageDoorXMin = 11.0f;
-        public const float GarageDoorXMax = 18.4f;
-        public const float GarageDoorH = 2.5f;
+        public const float GarageMaxX = 20.2f;
+        public const float GarageMinZ = 1.5f;
+        public const float GarageMaxZ = 17.5f;
+        public const float GarageWallH = 4.0f;
+        public const float GarageDoorXMin = 11.2f;
+        public const float GarageDoorXMax = 19.2f;
+        public const float GarageDoorH = 3.4f;
 
         // ---- house body: gable roof, ridge running east-west ----
-        public const float HouseMinX = 19.2f;
-        public const float HouseMaxX = 31.7f;
-        public const float HouseMinZ = 3.0f;
-        public const float HouseMaxZ = 14.0f;
-        public const float HouseWallH = 3.2f;
-        public const float HouseRidgeH = 4.7f;
+        public const float HouseMinX = 20.2f;
+        public const float HouseMaxX = 33.8f;
+        public const float HouseMinZ = 1.5f;
+        public const float HouseMaxZ = 20.0f;
+        public const float HouseWallH = 4.4f;
+        public const float HouseRidgeH = 6.2f;
         public const float WallThick = 0.2f;
-        public const float FrontDoorXMin = 23.0f;
-        public const float FrontDoorXMax = 24.4f;
-        public const float FrontDoorH = 2.2f;
-        public const float PartitionZ = 9.6f;
+        public const float FrontDoorXMin = 24.8f;
+        public const float FrontDoorXMax = 28.0f;
+        public const float FrontDoorH = 3.2f;
+        public const float PartitionZ = 12.5f;
 
         public const int GarageSlotCount = 8;
 
@@ -50,16 +50,16 @@ namespace CassPrototype
         public const float GroundY = 0.0307085f;
 
         // Two rows of four, noses at the door so every rider can ride straight out.
-        public const float GarageSlotX0 = 11.2f;
-        public const float GarageSlotDx = 2.0f;
-        public const float GarageSlotZ0 = 6.6f;
-        public const float GarageSlotDz = 4.0f;
+        public const float GarageSlotX0 = 11.6f;
+        public const float GarageSlotDx = 2.2f;
+        public const float GarageSlotZ0 = 6.5f;
+        public const float GarageSlotDz = 5.5f;
         public const float GarageSlotYaw = 180f;
 
         // Riders spawn in a line just inside the front door, facing the room.
-        public const float PlayerSpawnX0 = 20.2f;
-        public const float PlayerSpawnDx = 1.4f;
-        public const float PlayerSpawnZ = 4.9f;
+        public const float PlayerSpawnX0 = 21.0f;
+        public const float PlayerSpawnDx = 1.45f;
+        public const float PlayerSpawnZ = 3.8f;
         public const float PlayerSpawnY = GroundY + 0.08f;
         public const float PlayerSpawnYaw = 0f;
 

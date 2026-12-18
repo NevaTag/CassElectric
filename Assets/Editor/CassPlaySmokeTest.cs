@@ -2183,7 +2183,7 @@ namespace CassPrototype.EditorTools
                 string[] required =
                 {
                     "SHELL_FLOOR", "INT_BED_FRAME", "INT_BED_MATTRESS", "INT_TV_SCREEN", "INT_TABLE_TOP",
-                    "INT_SOFA_BASE", "INT_KITCHEN_TOP", "SHELL_DOOR_PANEL", "GARAGE_FLOOR", "GARAGE_ROOF"
+                    "INT_SOFA_BASE", "INT_KITCHEN_TOP", "SHELL_DOOR_PANEL_L", "SHELL_DOOR_PANEL_R", "GARAGE_FLOOR", "GARAGE_ROOF"
                 };
                 int missing = 0;
                 foreach (string n in required) if (tSpawn.Find(n) == null) { missing++; Debug.Log("[SMOKE] spawn house missing " + n); }
@@ -2235,11 +2235,31 @@ namespace CassPrototype.EditorTools
                     }
                 }
                 Check(spawnBad == 0, "rider spawns inside the house, spaced and clear bad=" + spawnBad);
-                Collider[] doorHits = Physics.OverlapCapsule(new Vector3(23.7f, gySpawn + 0.46f, CassSpawnLayout.HouseMinZ), new Vector3(23.7f, gySpawn + 1.65f, CassSpawnLayout.HouseMinZ), 0.28f, ~0, QueryTriggerInteraction.Ignore);
+                // Front doorway is a 3.2 x 3.2 m opening: room for a mounted G4 and a
+                // 2.2 m rider, with the folded door leaves visual only.
+                float doorCx = (CassSpawnLayout.FrontDoorXMin + CassSpawnLayout.FrontDoorXMax) * 0.5f;
+                Vector3 doorLow = new Vector3(doorCx, gySpawn + 0.62f, CassSpawnLayout.HouseMinZ);
+                Vector3 doorHigh = new Vector3(doorCx, gySpawn + 2.70f, CassSpawnLayout.HouseMinZ);
+                Collider[] doorHits = Physics.OverlapCapsule(doorLow, doorHigh, 0.45f, ~0, QueryTriggerInteraction.Ignore);
                 bool doorClear = doorHits.Length == 0;
                 if (!doorClear) foreach (Collider h in doorHits) Debug.Log("[SMOKE] door blocked by " + h.name + " at " + h.transform.position.ToString("0.00"));
-                Check(doorClear, "front doorway is open to walk through");
+                Check(doorClear && CassSpawnLayout.FrontDoorXMax - CassSpawnLayout.FrontDoorXMin >= 3.0f && CassSpawnLayout.FrontDoorH >= 3.0f,
+                    "front doorway " + (CassSpawnLayout.FrontDoorXMax - CassSpawnLayout.FrontDoorXMin).ToString("0.0") + "x" + CassSpawnLayout.FrontDoorH.ToString("0.0") +
+                    " m fits a mounted scooter and a 2.2 m rider");
                 Check(Mathf.Abs(gySpawn - CassSpawnLayout.GroundY) < 0.01f, "house ground matches CassSpawnLayout.GroundY=" + CassSpawnLayout.GroundY.ToString("0.0000") + " scene=" + gySpawn.ToString("0.0000"));
+
+                // Garage roller doorway fits the scooter + rider; interior has 2.2 m headroom.
+                float gDoorCx = (CassSpawnLayout.GarageDoorXMin + CassSpawnLayout.GarageDoorXMax) * 0.5f;
+                Collider[] gDoorHits = Physics.OverlapCapsule(
+                    new Vector3(gDoorCx, gySpawn + 0.62f, CassSpawnLayout.GarageMinZ),
+                    new Vector3(gDoorCx, gySpawn + 2.80f, CassSpawnLayout.GarageMinZ), 0.50f, ~0, QueryTriggerInteraction.Ignore);
+                if (gDoorHits.Length > 0) foreach (Collider h in gDoorHits) Debug.Log("[SMOKE] garage door blocked by " + h.name);
+                Check(gDoorHits.Length == 0 && CassSpawnLayout.GarageDoorH >= 3.0f,
+                    "garage roller doorway " + (CassSpawnLayout.GarageDoorXMax - CassSpawnLayout.GarageDoorXMin).ToString("0.0") + "x" + CassSpawnLayout.GarageDoorH.ToString("0.0") + " m clear for the scooter");
+                Collider[] roomHits = Physics.OverlapCapsule(new Vector3(26.4f, gySpawn + 0.50f, 6.2f), new Vector3(26.4f, gySpawn + 3.0f, 6.2f), 0.35f, ~0, QueryTriggerInteraction.Ignore);
+                if (roomHits.Length > 0) foreach (Collider h in roomHits) Debug.Log("[SMOKE] room headroom blocked by " + h.name);
+                Check(roomHits.Length == 0 && CassSpawnLayout.HouseWallH >= 4.0f,
+                    "living room has headroom for a 2.2 m rider wallH=" + CassSpawnLayout.HouseWallH.ToString("0.0"));
 
                 // Spawner: unique bay per server actor, local spawn honours the layout.
                 Check(spawner != null && spawnerSync != null, "CassScooterSpawner wired in scene");
