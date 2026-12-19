@@ -134,6 +134,7 @@ namespace CassPrototype
             network.CloudProgressEmpty += OnCloudProgressEmpty;
             network.CloudSaveCompleted += OnCloudSaveCompleted;
             network.CloudCashBalanceReceived += OnCloudCashBalanceReceived;
+            network.CashGrantReceived += OnCashGrantReceived;
             networkSubscribed = true;
             if (!cloudEventsSubscribed)
             {
@@ -157,6 +158,7 @@ namespace CassPrototype
             network.CloudProgressEmpty -= OnCloudProgressEmpty;
             network.CloudSaveCompleted -= OnCloudSaveCompleted;
             network.CloudCashBalanceReceived -= OnCloudCashBalanceReceived;
+            network.CashGrantReceived -= OnCashGrantReceived;
             networkSubscribed = false;
             if (cloudEventsSubscribed)
             {
@@ -191,6 +193,20 @@ namespace CassPrototype
             dirty = true;
             cloudDirty = true;
             SaveLocalOnly();
+            PushCloud();
+        }
+
+        // Admin cash grant written as PlayFab User Data (grantcash). CassNetwork
+        // consumes the key once and fires the amount; the wallet adds it and saves.
+        void OnCashGrantReceived(int amount)
+        {
+            if (amount <= 0) return;
+            Cash += amount;
+            dirty = true;
+            cloudDirty = true;
+            cloudSaveTimer = 0f;
+            SaveLocalOnly();
+            Popup?.Invoke("PLAYFAB GRANT  +$" + amount.ToString("N0"), new Color(1f, 0.9f, 0.35f, 1f));
             PushCloud();
         }
 

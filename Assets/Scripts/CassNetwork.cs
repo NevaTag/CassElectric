@@ -61,9 +61,17 @@ namespace CassPrototype
         public const string CloudCosmeticEquipKey = "cosmeticequip";
         public const string CloudQuestsKey = "quests";
         public const string CloudOwnerKey = "owner";
+        // Grant keys edited in PlayFab Game Manager > Players > User Data. The client
+        // consumes them once and clears them, so a grant works even when the title's
+        // legacy economy APIs are unavailable (PlayFab Evaluation Mode).
+        public const string CloudGrantCashKey = "grantcash";
+        public const string CloudGrantCosmeticsKey = "grantcosmetics";
+        const string GrantCashAppliedPrefKey = "cass.playfab.grantcash.applied";
         // PlayFab virtual currency the wallet mirrors. PlayFab currency codes are
         // exactly two uppercase letters - create CS in Game Manager > Economy > Currency.
         public const string CashCurrencyCode = "CS";
+        // Legacy v1 catalog the cosmetic items live in (Game Manager > Catalogs (Legacy)).
+        public const string CosmeticsCatalogVersion = "Cosmetics";
         public const string CashMirrorPrefKey = "cass.playfab.cashmirror";
 
         // One room member's latest broadcast transform, consumed by the HUD minimap and
@@ -138,6 +146,10 @@ namespace CassPrototype
         public int LastCashBalance { get; private set; }
         public int InventoryGrants { get; private set; }
         public int CurrencyBalanceReads { get; private set; }
+        public int PurchasesSynced { get; private set; }
+        public int PurchaseFailures { get; private set; }
+        public string LastPurchaseStatus { get; private set; } = "NONE";
+        public bool LegacyEconomyBlocked { get { return legacyEconomyBlocked; } }
         public string CashSyncStatus { get; private set; } = "OFFLINE";
         public string LastLoginError { get; private set; } = "";
         public bool LoginBlockedByPlayerCreation { get; private set; }
@@ -170,6 +182,7 @@ namespace CassPrototype
         public event Action StateChanged;
         public event Action<string> ChatLineAdded;
         // PlayFab cloud progress events (consumed by CashLevelSystem).
+        public event Action<int> CashGrantReceived;
         public event Action<int, float, int> CloudProgressReceived; // level, xp, cash
         public event Action CloudProgressEmpty;
         public event Action<bool> CloudSaveCompleted;
@@ -196,6 +209,8 @@ namespace CassPrototype
         int pendingCashSync;
         int cashInFlightValue;
         bool cashCurrencyMissing;
+        bool legacyEconomyBlocked;
+        int purchasesInFlight;
         int currencyCheckInFlight;
         // Photon auto-reconnect: a dropped socket (tab backgrounded, Wi-Fi blip) is
         // re-dialled and the last room is rejoined instead of stranding the player.
@@ -714,6 +729,10 @@ namespace CassPrototype
                 ownerFlag = extra.Value.Trim() == "1" || string.Equals(extra.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
             if (ownerFlag) Cosmetics.Grant(Cosmetics.IdOwnerTag);
 
+            // Admin grants written as User Data keys (grantcash / grantcosmetics)
+            // are consumed once here, on login.
+            ApplyGrants(data);
+
             if (data != null && data.TryGetValue(CloudQuestsKey, out extra) && extra != null &&
                 Quests.ImportStateJson(extra.Value))
             {
@@ -748,6 +767,96 @@ namespace CassPrototype
             Debug.LogWarning("[CASS] PlayFab progress load failed: " + (error != null ? error.GenerateErrorReport() : "unknown error"));
             AddSystemLine("PLAYFAB PROGRESS LOAD FAILED - PLAYING FROM LOCAL SAVE");
             RaiseState();
+        }
+
+        // ---------------- PlayFab admin grants via User Data ----------------
+
+        // Polls the grant keys without re-merging the whole save. The cosmetics panel
+        // calls this while open so a grant made in Game Manager lands in a few seconds.
+        public void RequestGrants()
+        {
+            if (!IsPlayFabLoggedIn) return;
+            GetUserDataRequest request = new GetUserDataRequest { PlayFabId = PlayFabId };
+            PlayFabClientAPI.GetUserData(request, OnGrantsLoaded, OnGrantsError);
+        }
+
+        void OnGrantsLoaded(GetUserDataResult result)
+        {
+            if (result == null) return;
+            ApplyGrants(result.Data);
+        }
+
+        void OnGrantsError(PlayFabError error)
+        {
+            Debug.LogWarning("[CASS] PlayFab grant refresh failed: " +
+                             (error != null ? error.GenerateErrorReport() : "unknown error"));
+        }
+
+        // grantcash = integer amount added once; grantcosmetics = id list (comma, pipe
+        // or space separated) unlocked once. Both keys are cleared after applying.
+        // The "cosmetics" CSV key is also unioned in so direct edits land immediately.
+        public void ApplyGrants(Dictionary<string, UserDataRecord> data)
+        {
+            if (data == null) return;
+            UserDataRecord rec;
+            if (data.TryGetValue(CloudGrantCashKey, out rec) && rec != null && !string.IsNullOrEmpty(rec.Value))
+            {
+                int amount;
+                if (int.TryParse(rec.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out amount) &&
+                    amount > 0)
+                {
+                    string token = amount.ToString(CultureInfo.InvariantCulture) + "@" +
+                                   rec.LastUpdated.Ticks.ToString(CultureInfo.InvariantCulture);
+                    if (!string.Equals(PlayerPrefs.GetString(GrantCashAppliedPrefKey, ""), token, StringComparison.Ordinal))
+                    {
+                        PlayerPrefs.SetString(GrantCashAppliedPrefKey, token);
+                        PlayerPrefs.Save();
+                        Debug.Log("[CASS] PlayFab grantcash +" + amount + " (user data)");
+                        CashGrantReceived?.Invoke(amount);
+                        ClearCloudGrantKey(CloudGrantCashKey, "0");
+                    }
+                }
+            }
+            if (data.TryGetValue(CloudGrantCosmeticsKey, out rec) && rec != null && !string.IsNullOrWhiteSpace(rec.Value))
+            {
+                string raw = rec.Value;
+                string[] parts = raw.Split(new[] { ',', '|', ';', ' ', '\n', '\r', '\t' },
+                                           StringSplitOptions.RemoveEmptyEntries);
+                int granted = 0;
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string id = parts[i].Trim();
+                    if (id.Length == 0 || Cosmetics.Find(id) == null) continue;
+                    if (Cosmetics.Grant(id)) granted++;
+                }
+                if (granted > 0)
+                {
+                    Debug.Log("[CASS] PlayFab grantcosmetics unlocked " + granted + " item(s): " + raw);
+                    SetStatus("PLAYFAB GRANT - " + granted + " COSMETIC(S) UNLOCKED");
+                }
+                // Unknown-only values are left in place so a typo can be corrected;
+                // valid lists are cleared so they never replay on another device.
+                if (granted > 0) ClearCloudGrantKey(CloudGrantCosmeticsKey, "");
+            }
+            if (data.TryGetValue(CloudCosmeticsKey, out rec) && rec != null && !string.IsNullOrEmpty(rec.Value) &&
+                Cosmetics.ImportOwnedCsv(rec.Value))
+            {
+                Debug.Log("[CASS] PlayFab cosmetics restored: " + rec.Value);
+            }
+        }
+
+        void ClearCloudGrantKey(string key, string clearValue)
+        {
+            if (!IsPlayFabLoggedIn) return;
+            UpdateUserDataRequest request = new UpdateUserDataRequest
+            {
+                Data = new Dictionary<string, string> { { key, clearValue ?? "" } },
+                Permission = UserDataPermission.Public
+            };
+            PlayFabClientAPI.UpdateUserData(request,
+                result => Debug.Log("[CASS] PlayFab grant key cleared: " + key),
+                error => Debug.LogWarning("[CASS] PlayFab grant key clear failed: " + key + " " +
+                                          (error != null ? error.GenerateErrorReport() : "unknown error")));
         }
 
         // Reads level/xp/cash out of PlayFab user data. Returns false when no usable
@@ -878,9 +987,9 @@ namespace CassPrototype
         // pushed and sends the difference on every save.
         public bool SyncCash(int cash)
         {
-            if (!IsPlayFabLoggedIn || cashCurrencyMissing) return false;
+            if (!IsPlayFabLoggedIn || cashCurrencyMissing || legacyEconomyBlocked) return false;
             int target = Mathf.Max(0, cash);
-            if (cashInFlight)
+            if (cashInFlight || purchasesInFlight > 0)
             {
                 cashPending = true;
                 pendingCashSync = target;
@@ -961,6 +1070,13 @@ namespace CassPrototype
         {
             cashInFlight = false;
             CashSyncFailures++;
+            if (IsLegacyEconomyDisabled(error))
+            {
+                MarkLegacyEconomyBlocked();
+                cashPending = false;
+                RaiseState();
+                return;
+            }
             bool missing = error != null &&
                 (error.Error == PlayFabErrorCode.InvalidVirtualCurrency ||
                  error.Error == PlayFabErrorCode.InvalidCurrencyCode ||
@@ -992,6 +1108,24 @@ namespace CassPrototype
             PlayerPrefs.Save();
         }
 
+        static bool IsLegacyEconomyDisabled(PlayFabError error)
+        {
+            return error != null && error.Error == PlayFabErrorCode.ProductDisabledForTitle;
+        }
+
+        // PlayFab Evaluation Mode titles reject legacy economy calls (currency,
+        // inventory, purchase) with ProductDisabledForTitle. Progress, grants and
+        // owned cosmetics keep syncing through User Data; stop hammering the API.
+        void MarkLegacyEconomyBlocked()
+        {
+            if (legacyEconomyBlocked) return;
+            legacyEconomyBlocked = true;
+            cashCurrencyMissing = false;
+            CashSyncStatus = "CLOUD DATA MODE";
+            LastPurchaseStatus = "CLOUD DATA MODE";
+            Debug.Log("[CASS] PlayFab legacy economy disabled for title - cash/purchases sync via User Data.");
+        }
+
         // ---------------- PlayFab balance + inventory reads ----------------
 
         // The client GetUserInventory result carries both the player's inventory and
@@ -999,7 +1133,7 @@ namespace CassPrototype
         // unlocks any granted cosmetics.
         public void RequestInventory()
         {
-            if (!IsPlayFabLoggedIn) return;
+            if (!IsPlayFabLoggedIn || legacyEconomyBlocked) return;
             PlayFabClientAPI.GetUserInventory(new GetUserInventoryRequest(), OnInventoryLoaded, OnInventoryError);
         }
 
@@ -1046,8 +1180,91 @@ namespace CassPrototype
 
         void OnInventoryError(PlayFabError error)
         {
+            if (IsLegacyEconomyDisabled(error))
+            {
+                MarkLegacyEconomyBlocked();
+                RaiseState();
+                return;
+            }
             Debug.LogWarning("[CASS] PlayFab inventory read failed: " +
                              (error != null ? error.GenerateErrorReport() : "unknown error"));
+        }
+
+        // ---------------- PlayFab cosmetic purchases ----------------
+
+        // Buys a cosmetic from the legacy catalog so PlayFab writes a permanent
+        // ItemInstance into the player's inventory. The local wallet has already
+        // paid at this point: the mirror is moved down by the same price so the
+        // next inventory read does not subtract it from the wallet a second time.
+        public bool PurchaseCosmetic(string itemId, int price)
+        {
+            if (!IsPlayFabLoggedIn || legacyEconomyBlocked || string.IsNullOrEmpty(itemId) || price < 0)
+                return false;
+            PurchaseItemRequest request = new PurchaseItemRequest
+            {
+                CatalogVersion = CosmeticsCatalogVersion,
+                ItemId = itemId,
+                Price = price,
+                VirtualCurrency = CashCurrencyCode
+            };
+            LastPurchaseStatus = "BUYING " + itemId;
+            purchasesInFlight++;
+            Debug.Log("[CASS] PlayFab purchase request item=" + itemId + " price=" + price + " " + CashCurrencyCode);
+            PlayFabClientAPI.PurchaseItem(request,
+                result => OnPurchaseItemSuccess(itemId, price, result),
+                error => OnPurchaseItemError(itemId, error));
+            return true;
+        }
+
+        void FinishPurchase()
+        {
+            if (purchasesInFlight > 0) purchasesInFlight--;
+            if (purchasesInFlight == 0 && cashPending)
+            {
+                int target = pendingCashSync;
+                cashPending = false;
+                SyncCash(target);
+            }
+        }
+
+        void OnPurchaseItemSuccess(string itemId, int price, PurchaseItemResult result)
+        {
+            PurchasesSynced++;
+            int mirror = PlayerPrefs.GetInt(CashMirrorPrefKey, 0);
+            SetCashMirror(Mathf.Max(0, mirror - Mathf.Max(0, price)));
+            int items = result != null && result.Items != null ? result.Items.Count : 0;
+            LastPurchaseStatus = "BOUGHT " + itemId;
+            CashSyncStatus = CashCurrencyCode + " BOUGHT " + itemId;
+            Debug.Log("[CASS] PlayFab purchased " + itemId + " for " + price + " " + CashCurrencyCode +
+                      " instance(s)=" + items);
+            // Refresh the inventory so the new ItemInstance and the post-purchase
+            // CS balance are read back without touching the wallet.
+            FinishPurchase();
+            RequestInventory();
+            RaiseState();
+        }
+
+        void OnPurchaseItemError(string itemId, PlayFabError error)
+        {
+            PurchaseFailures++;
+            if (IsLegacyEconomyDisabled(error))
+            {
+                MarkLegacyEconomyBlocked();
+                LastPurchaseStatus = "SAVED TO USER DATA " + itemId;
+                FinishPurchase();
+                RaiseState();
+                return;
+            }
+            LastPurchaseStatus = "BUY FAILED " + itemId;
+            CashSyncStatus = "PURCHASE FAILED";
+            string detail = error != null
+                ? (string.IsNullOrEmpty(error.ErrorMessage) ? error.Error.ToString() : error.ErrorMessage)
+                : "unknown error";
+            Debug.LogWarning("[CASS] PlayFab purchase failed item=" + itemId + ": " +
+                             (error != null ? error.GenerateErrorReport() : "unknown error"));
+            AddSystemLine("PLAYFAB PURCHASE FAILED - " + itemId + " (" + detail + ")");
+            FinishPurchase();
+            RaiseState();
         }
 
         void ConnectPhoton()

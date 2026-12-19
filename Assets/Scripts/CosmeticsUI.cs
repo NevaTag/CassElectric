@@ -60,6 +60,7 @@ namespace CassPrototype
 
         [Header("WALLET")]
         public CashLevelSystem wallet;
+        CassNetwork network;
 
         public CosmeticSection ActiveSection { get; private set; } = CosmeticSection.TAGS;
         public bool PanelOpen { get { return panel != null && panel.activeSelf; } }
@@ -68,6 +69,7 @@ namespace CassPrototype
 
         int lastCash = -1;
         bool settingSlider;
+        float grantRefreshTimer;
 
         void Awake()
         {
@@ -150,8 +152,24 @@ namespace CassPrototype
             Cursor.visible = true;
             SetStatus("EQUIP WHAT YOU OWN - BUY THE REST WITH CASH", new Color(1f, 1f, 1f, 0.7f));
             lastCash = -1;
+            grantRefreshTimer = 0f;
+            RefreshGrants();
             SetTab(ActiveSection);
             Refresh();
+        }
+
+        // Pulls PlayFab User Data grants (grantcash / grantcosmetics / owner) while
+        // the panel is open so Game Manager grants land without a relog.
+        void RefreshGrants()
+        {
+            CassNetwork net = ResolveNetwork();
+            if (net != null) net.RequestGrants();
+        }
+
+        CassNetwork ResolveNetwork()
+        {
+            if (network == null) network = FindFirstObjectByType<CassNetwork>();
+            return network;
         }
 
         public void ClosePanel()
@@ -197,6 +215,12 @@ namespace CassPrototype
         void Update()
         {
             if (!PanelOpen) return;
+            grantRefreshTimer += Time.unscaledDeltaTime;
+            if (grantRefreshTimer >= 6f)
+            {
+                grantRefreshTimer = 0f;
+                RefreshGrants();
+            }
             CashLevelSystem w = ResolveWallet();
             int cash = w != null ? w.Cash : 0;
             if (cash != lastCash) Refresh();
@@ -236,6 +260,15 @@ namespace CassPrototype
             {
                 string message;
                 CosmeticBuyResult result = Cosmetics.Buy(id, ResolveWallet(), out message);
+                if (result == CosmeticBuyResult.BOUGHT)
+                {
+                    // Local wallet + cloud User Data already own the item; when the
+                    // title's legacy economy is enabled this also writes a PlayFab
+                    // inventory ItemInstance and CS purchase record.
+                    CassNetwork net = ResolveNetwork();
+                    if (net == null || !net.PurchaseCosmetic(id, item.price))
+                        message = message + " - SAVED TO CLOUD";
+                }
                 Color color = result == CosmeticBuyResult.BOUGHT
                     ? new Color(0.45f, 0.9f, 0.5f, 1f)
                     : (result == CosmeticBuyResult.TOO_EXPENSIVE

@@ -2509,16 +2509,19 @@ namespace CassPrototype.EditorTools
             {
                 pcos.EnsureBuilt();
                 pcos.Refresh(true);
-                Check(pcos.TagVisible && pcos.TagShownText == "OWNER" && pcos.HelmetVisible &&
+                bool fpView = !pc.ThirdPerson || pc.ThirdPersonBlend < 0.25f;
+                Check(pcos.TagVisible && pcos.TagShownText == "OWNER" &&
+                      pcos.HelmetEquipped && pcos.HelmetVisible != fpView &&
+                      pcos.HelmetHiddenFirstPerson == fpView &&
                       pcos.SkinApplied && ColorClose(pcos.ActiveSkinColorApplied, Cosmetics.Find("skin_red").skinColor),
-                    "PlayerCosmetics shows OWNER tag, helmet and red skin");
+                    "PlayerCosmetics shows OWNER tag, red skin, helmet " + (fpView ? "hidden in first person" : "visible in third person"));
                 Transform cosRoot = pcos.modelRoot.Find("COSMETIC_ROOT");
                 Check(cosRoot != null && cosRoot.Find("COSMETIC_MTB_HELMET") != null &&
-                      cosRoot.Find("COSMETIC_MTB_HELMET").gameObject.activeSelf &&
+                      cosRoot.Find("COSMETIC_MTB_HELMET").gameObject.activeSelf == !fpView &&
                       cosRoot.Find("COSMETIC_MTB_HELMET").GetComponentsInChildren<Renderer>(true).Length >= 4 &&
                       cosRoot.Find("COSMETIC_TAG_CANVAS") != null &&
                       cosRoot.Find("COSMETIC_TAG_CANVAS").gameObject.activeSelf,
-                    "cosmetic root carries the active helmet and tag canvas");
+                    "cosmetic root carries the helmet (third-person only) and tag canvas");
                 Text tagT = cosRoot != null ? cosRoot.Find("COSMETIC_TAG_CANVAS/TAG_TEXT").GetComponent<Text>() : null;
                 GradientTextEffect tagGrad = tagT != null ? tagT.GetComponent<GradientTextEffect>() : null;
                 Check(tagT != null && tagT.font == pcos.tagFont && tagGrad != null &&

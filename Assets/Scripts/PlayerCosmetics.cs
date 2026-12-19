@@ -68,6 +68,7 @@ namespace CassPrototype
         const string TagName = "COSMETIC_TAG_CANVAS";
 
         Transform cosmeticRoot;
+        PlayerController controller;
         Canvas tagCanvas;
         Text tagText;
         GradientTextEffect tagGradient;
@@ -133,6 +134,8 @@ namespace CassPrototype
                 Transform t = transform.Find("PLAYER_MODEL");
                 modelRoot = t != null ? t : transform;
             }
+            // Helmet is hidden while the camera sits in first person (blend < threshold).
+            if (controller == null) controller = GetComponentInParent<PlayerController>();
 
             GameObject rootGo = new GameObject("COSMETIC_ROOT");
             cosmeticRoot = rootGo.transform;
@@ -338,7 +341,7 @@ namespace CassPrototype
             if (force || hatId != shownHat)
             {
                 shownHat = hatId;
-                if (helmet != null) helmet.SetActive(hatId == Cosmetics.IdMtbHelmet);
+                ApplyHelmetVisibility();
             }
 
             bool skinOn = Cosmetics.HasActiveSkin;
@@ -366,8 +369,28 @@ namespace CassPrototype
             return Mathf.Abs(a.r - b.r) < 0.002f && Mathf.Abs(a.g - b.g) < 0.002f && Mathf.Abs(a.b - b.b) < 0.002f;
         }
 
+        // First person is any camera blend below a quarter of the way to third person.
+        // The helmet mesh would sit in front of the eye, so it only renders once the
+        // camera has pulled out behind the rider.
+        const float ThirdPersonShowBlend = 0.25f;
+
+        bool FirstPersonCamera()
+        {
+            if (controller == null) controller = GetComponentInParent<PlayerController>();
+            return controller != null && controller.ThirdPersonBlend < ThirdPersonShowBlend;
+        }
+
+        void ApplyHelmetVisibility()
+        {
+            if (helmet == null) return;
+            bool equipped = shownHat == Cosmetics.IdMtbHelmet;
+            bool want = equipped && !FirstPersonCamera();
+            if (helmet.activeSelf != want) helmet.SetActive(want);
+        }
+
         void LateUpdate()
         {
+            if (helmet != null) ApplyHelmetVisibility();
             if (tagCanvas == null || !tagCanvas.gameObject.activeSelf) return;
             Camera cam = Camera.main;
             if (cam == null) return;
@@ -382,6 +405,9 @@ namespace CassPrototype
         public bool TagVisible { get { return tagCanvas != null && tagCanvas.gameObject.activeSelf; } }
         public string TagShownText { get { return tagText != null ? tagText.text : ""; } }
         public bool HelmetVisible { get { return helmet != null && helmet.activeSelf; } }
+        // True when the helmet is the equipped hat, regardless of camera mode.
+        public bool HelmetEquipped { get { return shownHat == Cosmetics.IdMtbHelmet; } }
+        public bool HelmetHiddenFirstPerson { get { return HelmetEquipped && FirstPersonCamera(); } }
         public Color ActiveSkinColorApplied { get { return shownSkin; } }
         public bool SkinApplied { get { return shownSkinApplied; } }
     }
