@@ -112,21 +112,22 @@ namespace CassPrototype.EditorTools
             BuildDisc(m, ParkPath, mx, mz, fountainR, py, 20);
             BuildRingWall(m, ParkConcrete, mx, mz, 2.35f, py, py + 0.42f, 16);
             BuildDisc(m, ParkWater, mx, mz, 2.1f, py + 0.36f, 20);
-            // Tiered centre fountain: plinth, two raised water bowls on stems, finial.
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.70f, py, py + 0.22f, 14);
-            BuildDisc(m, ParkConcrete, mx, mz, 0.70f, py + 0.22f, 14);
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.24f, py + 0.22f, py + 0.90f, 12);
-            BuildDiscDown(m, ParkConcrete, mx, mz, 1.15f, py + 0.86f, 20);
-            BuildCylinder(m, ParkConcrete, mx, mz, 1.15f, py + 0.86f, py + 0.98f, 20);
-            BuildDisc(m, ParkConcrete, mx, mz, 1.15f, py + 0.98f, 20);
-            BuildDisc(m, ParkWater, mx, mz, 1.00f, py + 1.02f, 20);
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.19f, py + 0.98f, py + 1.55f, 12);
-            BuildDiscDown(m, ParkConcrete, mx, mz, 0.64f, py + 1.50f, 16);
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.64f, py + 1.50f, py + 1.60f, 16);
-            BuildDisc(m, ParkConcrete, mx, mz, 0.64f, py + 1.60f, 16);
-            BuildDisc(m, ParkWater, mx, mz, 0.52f, py + 1.64f, 16);
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.10f, py + 1.60f, py + 1.90f, 10);
-            BuildDisc(m, ParkConcrete, mx, mz, 0.16f, py + 1.92f, 10);
+            // Tiered centre fountain: two bowls on tapered stems with a spire
+            // finial. Every support tapers, so nothing reads as a bare cylinder.
+            float fy = py;
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.40f, 1.40f, fy + 0.34f, fy + 0.74f, 20);
+            BuildCylinder(m, ParkConcrete, mx, mz, 1.40f, fy + 0.74f, fy + 0.88f, 20);
+            BuildDisc(m, ParkConcrete, mx, mz, 1.40f, fy + 0.88f, 20);
+            BuildDisc(m, ParkWater, mx, mz, 1.24f, fy + 0.92f, 20);
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.30f, 0.20f, fy + 0.88f, fy + 1.28f, 14);
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.20f, 0.78f, fy + 1.28f, fy + 1.56f, 18);
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.78f, fy + 1.56f, fy + 1.66f, 18);
+            BuildDisc(m, ParkConcrete, mx, mz, 0.78f, fy + 1.66f, 18);
+            BuildDisc(m, ParkWater, mx, mz, 0.68f, fy + 1.70f, 18);
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.16f, 0.03f, fy + 1.66f, fy + 2.10f, 12);
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.03f, 0.13f, fy + 2.10f, fy + 2.18f, 12);
+            BuildFrustum(m, ParkConcrete, mx, mz, 0.13f, 0.03f, fy + 2.18f, fy + 2.26f, 12);
+            BuildDisc(m, ParkConcrete, mx, mz, 0.03f, fy + 2.26f, 12);
 
             // Pond in the south-east quadrant with a stone kerb.
             Vector2 pond = CassWorldLayout.ParkPondCentre;
@@ -237,10 +238,12 @@ namespace CassPrototype.EditorTools
             }
             AxisBox(m, SkateMetal, rx - 0.06f, rx + 0.06f, gy + 0.50f, gy + 0.62f, -0.7f, 4.9f);
 
-            // Small stair set + hubba ledge on the south edge.
+            // Small stair set + hubba ledge on the south-west plaza. The ledge
+            // used to run straight through the bowl; keep it beside the stairs,
+            // outside the rim.
             for (int k = 0; k < 3; k++)
-                AxisBox(m, SkateConc, -64.5f + k * 0.7f, -58.5f + k * 0.7f, gy, gy + 0.17f * (k + 1), -2.0f + k * 0.7f, -1.3f + k * 0.7f);
-            AxisBox(m, SkateWood, -68f, -52f, gy, gy + 0.45f, 1.1f, 1.45f);
+                AxisBox(m, SkateConc, -70.0f, -67.2f, gy, gy + 0.17f * (k + 1), -2.0f + k * 0.7f, -1.3f + k * 0.7f);
+            AxisBox(m, SkateWood, -66.7f, -64.1f, gy, gy + 0.45f, -2.0f, -1.65f);
         }
 
         static void PolygonSideWall(MeshData m, int sub, float x, bool faceNegX, float[] pz, float[] py, float gy)
@@ -338,6 +341,22 @@ namespace CassPrototype.EditorTools
                 Vector3 b1 = new Vector3(cx + Mathf.Cos(a1) * r, y0, cz + Mathf.Sin(a1) * r);
                 Vector3 t0 = new Vector3(cx + Mathf.Cos(a0) * r, y1, cz + Mathf.Sin(a0) * r);
                 Vector3 t1 = new Vector3(cx + Mathf.Cos(a1) * r, y1, cz + Mathf.Sin(a1) * r);
+                m.Quad(sub, b0, t0, t1, b1);
+            }
+        }
+
+        // Tapered frustum: rBottom at y0, rTop at y1. Used for fountain stems,
+        // spire finials and bowl undersides so nothing reads as a plain pipe.
+        static void BuildFrustum(MeshData m, int sub, float cx, float cz, float rBottom, float rTop, float y0, float y1, int segments)
+        {
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = (i / (float)segments) * Mathf.PI * 2f;
+                float a1 = ((i + 1) / (float)segments) * Mathf.PI * 2f;
+                Vector3 b0 = new Vector3(cx + Mathf.Cos(a0) * rBottom, y0, cz + Mathf.Sin(a0) * rBottom);
+                Vector3 b1 = new Vector3(cx + Mathf.Cos(a1) * rBottom, y0, cz + Mathf.Sin(a1) * rBottom);
+                Vector3 t0 = new Vector3(cx + Mathf.Cos(a0) * rTop, y1, cz + Mathf.Sin(a0) * rTop);
+                Vector3 t1 = new Vector3(cx + Mathf.Cos(a1) * rTop, y1, cz + Mathf.Sin(a1) * rTop);
                 m.Quad(sub, b0, t0, t1, b1);
             }
         }

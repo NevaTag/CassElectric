@@ -3716,20 +3716,20 @@ namespace CassPrototype.EditorTools
                         "park grass + skate plaza raycasts land on PARKS/SKATE colliders parkY=" + (hitPark ? parkHit.point.y.ToString("0.000") : "none") +
                         " skateY=" + (hitSkate ? skateHit.point.y.ToString("0.000") : "none"));
 
-                    // ---- park fountain: tiered bowls on stems, no bare cylinder ----
+                    // ---- park fountain: tapered tiered bowls + spire, no bare cylinder ----
                     RaycastHit fBasinHit, fLowHit, fUpHit, fFinHit;
                     bool hitFBasin = Physics.Raycast(new Vector3(-16.3f, groundY + 6f, 10f), Vector3.down, out fBasinHit, 12f, ~0, QueryTriggerInteraction.Ignore);
-                    bool hitFLow = Physics.Raycast(new Vector3(-17.15f, groundY + 6f, 10f), Vector3.down, out fLowHit, 12f, ~0, QueryTriggerInteraction.Ignore);
-                    bool hitFUp = Physics.Raycast(new Vector3(-17.55f, groundY + 6f, 10f), Vector3.down, out fUpHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitFLow = Physics.Raycast(new Vector3(-17.1f, groundY + 6f, 10f), Vector3.down, out fLowHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitFUp = Physics.Raycast(new Vector3(-17.5f, groundY + 6f, 10f), Vector3.down, out fUpHit, 12f, ~0, QueryTriggerInteraction.Ignore);
                     bool hitFFin = Physics.Raycast(new Vector3(-18f, groundY + 6f, 10f), Vector3.down, out fFinHit, 12f, ~0, QueryTriggerInteraction.Ignore);
                     Check(hitFBasin && fBasinHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fBasinHit.point.y - (groundY + 0.382f)) < 0.05f &&
-                          hitFLow && fLowHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fLowHit.point.y - (groundY + 1.042f)) < 0.05f &&
-                          hitFUp && fUpHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fUpHit.point.y - (groundY + 1.662f)) < 0.05f &&
-                          hitFFin && fFinHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fFinHit.point.y - (groundY + 1.942f)) < 0.05f,
-                        "park fountain reads as tiered basin/bowls/finial basin=" + (hitFBasin ? (fBasinHit.point.y - groundY).ToString("0.00") : "none") +
+                          hitFLow && fLowHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fLowHit.point.y - (groundY + 0.942f)) < 0.05f &&
+                          hitFUp && fUpHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fUpHit.point.y - (groundY + 1.722f)) < 0.05f &&
+                          hitFFin && fFinHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fFinHit.point.y - (groundY + 2.282f)) < 0.05f,
+                        "park fountain reads as tapered tiered basin/bowls/spire basin=" + (hitFBasin ? (fBasinHit.point.y - groundY).ToString("0.00") : "none") +
                         " low=" + (hitFLow ? (fLowHit.point.y - groundY).ToString("0.00") : "none") +
                         " upper=" + (hitFUp ? (fUpHit.point.y - groundY).ToString("0.00") : "none") +
-                        " finial=" + (hitFFin ? (fFinHit.point.y - groundY).ToString("0.00") : "none"));
+                        " spire=" + (hitFFin ? (fFinHit.point.y - groundY).ToString("0.00") : "none"));
 
                     // ---- skate bowl: west entry ramp up to the coping + funbox clear of the dish ----
                     RaycastHit rampBotHit, rampMidHit, rampTopHit, copingHit, besideHit, bowlFloorHit, oldBoxHit, newBoxHit;
@@ -3757,6 +3757,25 @@ namespace CassPrototype.EditorTools
                         "skate bowl dish clear: floor=" + (hitBowlFloor ? (bowlFloorHit.point.y - groundY).ToString("0.00") : "none") +
                         " old funbox spot=" + (hitOldBox ? (oldBoxHit.point.y - groundY).ToString("0.00") : "none") +
                         " funbox deck=" + (hitNewBox ? (newBoxHit.point.y - groundY).ToString("0.00") : "none"));
+                    // ---- skate south-west: stairs + hubba ledge relocated outside the rim,
+                    //      no wood/all wood clear of the dish ----
+                    RaycastHit stTopHit, stLowHit, ledgerHit, oldLedgeHit, oldStairsHit;
+                    bool hitStTop = Physics.Raycast(new Vector3(-68.6f, groundY + 6f, -0.25f), Vector3.down, out stTopHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitStLow = Physics.Raycast(new Vector3(-69.4f, groundY + 6f, -1.65f), Vector3.down, out stLowHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    // Crown of the street tree overhangs this spot, so probe under it.
+                    bool hitLedge = Physics.Raycast(new Vector3(-65.4f, groundY + 1.3f, -1.82f), Vector3.down, out ledgerHit, 4f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitOldLedge = Physics.Raycast(new Vector3(-58f, groundY + 6f, 1.3f), Vector3.down, out oldLedgeHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitOldStairs = Physics.Raycast(new Vector3(-61f, groundY + 6f, -1.65f), Vector3.down, out oldStairsHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitStTop && stTopHit.collider.gameObject.name == "SKATE" && Mathf.Abs(stTopHit.point.y - (groundY + 0.524f)) < 0.05f &&
+                          hitStLow && stLowHit.collider.gameObject.name == "SKATE" && Mathf.Abs(stLowHit.point.y - (groundY + 0.184f)) < 0.05f &&
+                          hitLedge && ledgerHit.collider.gameObject.name == "SKATE" && Mathf.Abs(ledgerHit.point.y - (groundY + 0.464f)) < 0.05f &&
+                          hitOldLedge && oldLedgeHit.collider.gameObject.name == "SKATE" && oldLedgeHit.point.y < groundY + 0.40f &&
+                          hitOldStairs && oldStairsHit.collider.gameObject.name == "SKATE" && Mathf.Abs(oldStairsHit.point.y - (groundY + 0.014f)) < 0.05f,
+                        "skate stairs/ledge moved off the bowl: top=" + (hitStTop ? (stTopHit.point.y - groundY).ToString("0.00") : "none") +
+                        " low=" + (hitStLow ? (stLowHit.point.y - groundY).ToString("0.00") : "none") +
+                        " ledge=" + (hitLedge ? (ledgerHit.point.y - groundY).ToString("0.00") : "none") +
+                        " oldLedgeSpot=" + (hitOldLedge ? (oldLedgeHit.point.y - groundY).ToString("0.00") : "none") +
+                        " oldStairsSpot=" + (hitOldStairs ? (oldStairsHit.point.y - groundY).ToString("0.00") : "none"));
                     // Curved forest road + curved avenue shelf are ROADS asphalt at road lift.
                     int curveHits = 0;
                     float[] probeS = { 0.4f, 0.55f };
