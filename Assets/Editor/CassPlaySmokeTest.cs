@@ -197,8 +197,11 @@ namespace CassPrototype.EditorTools
             Quests.ClearAll();
             PlayerPrefs.DeleteKey(CassNetwork.OwnerFlagPrefKey);
             PlayerPrefs.DeleteKey(CassNetwork.CashMirrorPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.BanListPrefKey);
+            PlayerPrefs.DeleteKey(CassNetwork.MuteListPrefKey);
             PlayerPrefs.DeleteKey(Cosmetics.WheelHueKey);
             PlayerPrefs.Save();
+            net.LoadModerationLists();
             GameSettings.MasterVolume = GameSettings.DEFAULT_MASTER_VOLUME;
             GameSettings.AmbienceVolume = GameSettings.DEFAULT_AMBIENCE_VOLUME;
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
@@ -251,6 +254,70 @@ namespace CassPrototype.EditorTools
             Check(!pc.ThirdPerson, "V toggles back to first person");
             Step(30, new KeyboardState());
             Check(pc.ThirdPersonBlend <= 0f && Mathf.Abs(pc.cameraTransform.localPosition.z - pc.baseEyeForward) < 0.02f, "first person eye restored z=" + pc.cameraTransform.localPosition.z.ToString("0.00"));
+
+            // ---- on-foot Space jump: launch, gravity arc, landing, modal + pause latches ----
+            CharacterController footCc = pc.GetComponent<CharacterController>();
+            Step(6, new KeyboardState());
+            float footBaseY = pc.transform.position.y;
+            Check(footCc.enabled && footCc.isGrounded && !pc.IsMounted, "on-foot player grounded with CharacterController enabled");
+            Step(1, new KeyboardState(Key.Space));
+            float footLaunchDY = pc.transform.position.y - footBaseY;
+            Check(footLaunchDY > 0.05f, "Space launches the on-foot player y=+" + footLaunchDY.ToString("0.00"));
+            float footPeak = pc.transform.position.y;
+            for (int i = 0; i < 20; i++)
+            {
+                Step(1, new KeyboardState(Key.Space));
+                footPeak = Mathf.Max(footPeak, pc.transform.position.y);
+            }
+            Check(footPeak > footBaseY + 0.8f, "on-foot jump climbs under its own arc peak=" + (footPeak - footBaseY).ToString("0.00") + "m");
+            int footLandFrame = -1;
+            for (int i = 1; i <= 90; i++)
+            {
+                Step(1, new KeyboardState(Key.Space));
+                if (footCc.isGrounded && pc.transform.position.y <= footBaseY + 0.06f) { footLandFrame = i; break; }
+            }
+            Check(footLandFrame >= 0, "gravity pulls the on-foot player back down frames=" + footLandFrame);
+            Step(8, new KeyboardState(Key.Space));
+            Check(footCc.isGrounded && Mathf.Abs(pc.transform.position.y - footBaseY) < 0.06f,
+                "held Space does not re-jump the grounded player y=" + (pc.transform.position.y - footBaseY).ToString("0.000"));
+            Step(3, new KeyboardState());
+
+            // Modal typing: Space held then released inside ROOM must clear the latch for the next press.
+            netUi.OpenRoomPanel();
+            Step(2, new KeyboardState(Key.Space));
+            Check(netUi.roomPanel.activeSelf && CassNetworkUI.BlocksGameplay && Mathf.Abs(pc.transform.position.y - footBaseY) < 0.06f,
+                "Space while ROOM panel is open does not jump y=" + (pc.transform.position.y - footBaseY).ToString("0.000"));
+            netUi.ClosePanels();
+            Step(4, new KeyboardState());
+            Step(1, new KeyboardState(Key.Space));
+            Check(pc.transform.position.y > footBaseY + 0.05f,
+                "first Space after closing the modal jumps again y=+" + (pc.transform.position.y - footBaseY).ToString("0.00"));
+            Step(80, new KeyboardState());
+            Check(footCc.isGrounded && Mathf.Abs(pc.transform.position.y - footBaseY) < 0.06f,
+                "on-foot player lands after the modal-latch jump y=" + (pc.transform.position.y - footBaseY).ToString("0.000"));
+
+            // Space held through the modal close must not fire a jump on the first free frame.
+            netUi.OpenRoomPanel();
+            Step(1, new KeyboardState());
+            Step(1, new KeyboardState(Key.Space));
+            netUi.ClosePanels();
+            Step(3, new KeyboardState(Key.Space));
+            Check(footCc.isGrounded && Mathf.Abs(pc.transform.position.y - footBaseY) < 0.06f,
+                "Space held through closing the modal does not jump y=" + (pc.transform.position.y - footBaseY).ToString("0.000"));
+            Step(3, new KeyboardState());
+
+            // Pause: Space pressed and released while paused must not swallow the next on-foot jump.
+            pause.SetPaused(true);
+            Step(2, new KeyboardState(Key.Space));
+            Step(2, new KeyboardState());
+            pause.SetPaused(false);
+            Step(2, new KeyboardState());
+            Step(1, new KeyboardState(Key.Space));
+            Check(pc.transform.position.y > footBaseY + 0.05f,
+                "first Space after pause resumes the on-foot jump y=+" + (pc.transform.position.y - footBaseY).ToString("0.00"));
+            Step(80, new KeyboardState());
+            Check(footCc.isGrounded && Mathf.Abs(pc.transform.position.y - footBaseY) < 0.06f,
+                "on-foot player grounded after the pause jump y=" + (pc.transform.position.y - footBaseY).ToString("0.000"));
 
             // scooter resting: rear tyre on ground
             Transform rearPivot = sc.rearWheelPivot;
@@ -3796,6 +3863,206 @@ namespace CassPrototype.EditorTools
                 police.ApplyMode();
                 Check(police.ActiveUnits == 0 && GameObject.Find("POLICE/POLICE_CAR_0") == null, "police OFF clears the fleet again");
             }
+
+            // ---- owner menu lock, actions, grants, moderation, modal lifecycle ----
+            net.LoadModerationLists();
+            net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_TEST_ACCOUNT", NewlyCreated = false });
+            Check(!net.IsOwner, "non-owner PlayFab account is not owner");
+            Check(net.IsOwnerPlayFabId(CassNetwork.OwnerPlayFabId) &&
+                  !net.IsOwnerPlayFabId("63edf734eff13b7f") &&
+                  !net.IsOwnerPlayFabId("63EDF734EFF13B7F ") &&
+                  !net.IsOwnerPlayFabId("63EDF734EFF13B70") &&
+                  !net.IsOwnerPlayFabId("") && !net.IsOwnerPlayFabId(null),
+                "owner PlayFab id lock is exact, non-empty and case-sensitive");
+
+            int rejectCashBefore = eco.Cash;
+            int rejectedEventsBefore = net.RejectedOwnerEvents;
+            MethodInfo ownerHandle = typeof(CassNetwork).GetMethod("HandleOwnerActionFrom", BindingFlags.Public | BindingFlags.Instance);
+            Hashtable forgedGrant = new Hashtable();
+            forgedGrant["action"] = "grantcash";
+            forgedGrant["target"] = "PF_TEST_ACCOUNT";
+            forgedGrant["amount"] = 5000;
+            InvokeArgs(ownerHandle, net, new object[] { "5E241F0A99246A61", forgedGrant });
+            InvokeArgs(ownerHandle, net, new object[] { "PF_TEST_ACCOUNT", forgedGrant });
+            InvokeArgs(ownerHandle, net, new object[] { "", forgedGrant });
+            Check(net.RejectedOwnerEvents == rejectedEventsBefore + 3 && eco.Cash == rejectCashBefore,
+                "owner events from non-owner senders are rejected rejected=" + (net.RejectedOwnerEvents - rejectedEventsBefore) + " cash=" + eco.Cash);
+            Check(!net.SendOwnerAction("grantcash", "PF_TEST_ACCOUNT", null, 5000) && eco.Cash == rejectCashBefore,
+                "SendOwnerAction refuses a non-owner caller");
+
+            OwnerMenuUI ownerUi = Object.FindFirstObjectByType<OwnerMenuUI>();
+            GameObject hudCanvas = GameObject.Find("HUD_CANVAS");
+            Check(ownerUi != null && ownerUi.ownerButton != null && ownerUi.panel != null && ownerUi.network == net &&
+                  hudCanvas != null && hudCanvas.transform.Find("BTN_OWNER") != null && hudCanvas.transform.Find("OWNER_PANEL") != null,
+                "OwnerMenuUI built at runtime on HUD_CANVAS with OWNER button + panel");
+            Check(!ownerUi.ownerButton.gameObject.activeSelf && !ownerUi.PanelOpen,
+                "owner button hidden while logged in as a non-owner");
+            ownerUi.OpenPanel();
+            Check(!ownerUi.PanelOpen && !OwnerMenuUI.AnyModalOpen, "non-owner cannot open the owner panel");
+
+            net.ApplyLoginResult(new LoginResult { PlayFabId = CassNetwork.OwnerPlayFabId, NewlyCreated = false });
+            Check(net.IsOwner && ownerUi.ownerButton.gameObject.activeSelf, "owner button appears for the exact owner PlayFab id");
+
+            // Owner-sent relayed events apply only from the exact owner id and with a valid payload.
+            eco.ResetProgress();
+            Hashtable relayedGrant = new Hashtable();
+            relayedGrant["action"] = "grantcash";
+            relayedGrant["target"] = CassNetwork.OwnerPlayFabId;
+            relayedGrant["amount"] = 250;
+            int appliedBeforeRelay = net.OwnerActionsApplied;
+            int cashGrantsBeforeRelay = net.OwnerCashGrants;
+            InvokeArgs(ownerHandle, net, new object[] { CassNetwork.OwnerPlayFabId, relayedGrant });
+            Check(eco.Cash == 250 && net.OwnerActionsApplied == appliedBeforeRelay + 1 &&
+                  net.OwnerCashGrants == cashGrantsBeforeRelay + 1 &&
+                  net.LastOwnerAction == "grantcash:" + CassNetwork.OwnerPlayFabId + ":250",
+                "owner-sent grantcash event applies locally cash=" + eco.Cash + " last=" + net.LastOwnerAction);
+            int ownerRejectsBefore = net.RejectedOwnerEvents;
+            Hashtable badAction = new Hashtable();
+            badAction["action"] = "selfdestruct";
+            badAction["target"] = CassNetwork.OwnerPlayFabId;
+            Hashtable badAmount = new Hashtable();
+            badAmount["action"] = "grantcash";
+            badAmount["target"] = CassNetwork.OwnerPlayFabId;
+            badAmount["amount"] = 0;
+            InvokeArgs(ownerHandle, net, new object[] { CassNetwork.OwnerPlayFabId, badAction });
+            InvokeArgs(ownerHandle, net, new object[] { CassNetwork.OwnerPlayFabId, badAmount });
+            InvokeArgs(ownerHandle, net, new object[] { "63edf734eff13b7f", relayedGrant });
+            InvokeArgs(ownerHandle, net, new object[] { CassNetwork.OwnerPlayFabId, null });
+            Check(net.RejectedOwnerEvents == ownerRejectsBefore + 4 && eco.Cash == 250,
+                "invalid payloads and wrong-case sender ids are rejected rejected=" + (net.RejectedOwnerEvents - ownerRejectsBefore));
+
+            // Owner action validation + clamping.
+            Check(!net.SendOwnerAction("bogus", CassNetwork.OwnerPlayFabId) &&
+                  !net.SendOwnerAction("grantcash", CassNetwork.OwnerPlayFabId, null, 0) &&
+                  !net.SendOwnerAction("grantcash", CassNetwork.OwnerPlayFabId, null, -100) &&
+                  !net.SendOwnerAction("grantcash", "", null, 100) &&
+                  !net.SendOwnerAction("grantcosmetic", CassNetwork.OwnerPlayFabId, "not_a_cosmetic") &&
+                  !net.SendOwnerAction("grantpart", CassNetwork.OwnerPlayFabId, "not_a_part") &&
+                  eco.Cash == 250,
+                "owner actions reject unknown actions, bad catalogue ids, empty targets and non-positive cash");
+            int cashBeforeRemote = eco.Cash;
+            Check(net.SendOwnerAction("grantcash", "5E241F0A99246A61", null, 500) && eco.Cash == cashBeforeRemote,
+                "remote-targeted offline cash grant does not credit the local wallet");
+            eco.ResetProgress();
+            Check(net.SendOwnerAction("grantcash", CassNetwork.OwnerPlayFabId, null, int.MaxValue) &&
+                  eco.Cash == CassNetwork.MaxOwnerCashGrant,
+                "owner cash grant clamps at MaxOwnerCashGrant cash=" + eco.Cash);
+
+            // Owner panel UI: selection, buttons, status readout.
+            eco.ResetProgress();
+            Cosmetics.ClearAll();
+            ScooterUpgrades.ClearAll();
+            int uiCashStart = eco.Cash;
+            int uiCashGrantsStart = net.OwnerCashGrants;
+            int uiCosGrantsStart = net.OwnerCosmeticGrants;
+            int uiPartGrantsStart = net.OwnerPartGrants;
+            ownerUi.OpenPanel();
+            Check(ownerUi.PanelOpen && OwnerMenuUI.AnyModalOpen && CassNetworkUI.AnyModalOpen && CassNetworkUI.BlocksGameplay &&
+                  Cursor.lockState == CursorLockMode.None && Cursor.visible,
+                "owner panel opens as a blocking modal with free cursor");
+            Check(ownerUi.TargetCount == 1 && ownerUi.TargetIndex == 0 && ownerUi.targetText.text.Contains(CassNetwork.OwnerPlayFabId) &&
+                  ownerUi.targetText.text.Contains("(LOCAL)"),
+                "owner panel lists the local player with PlayFab id target=" + ownerUi.targetText.text);
+            ownerUi.cashSmallButton.onClick.Invoke();
+            Check(eco.Cash == uiCashStart + OwnerMenuUI.CashSmall && net.OwnerCashGrants == uiCashGrantsStart + 1 &&
+                  net.LastOwnerAction == "grantcash:" + CassNetwork.OwnerPlayFabId + ":" + OwnerMenuUI.CashSmall &&
+                  ownerUi.statusText.text.Contains("LAST: grantcash"),
+                  "owner panel CASH button grants $" + OwnerMenuUI.CashSmall + " cash=" + eco.Cash);
+            ownerUi.cashMediumButton.onClick.Invoke();
+            ownerUi.cashLargeButton.onClick.Invoke();
+            Check(eco.Cash == uiCashStart + OwnerMenuUI.CashSmall + OwnerMenuUI.CashMedium + OwnerMenuUI.CashLarge &&
+                  net.OwnerCashGrants == uiCashGrantsStart + 3,
+                "owner panel $10,000 + $100,000 buttons grant their amounts cash=" + eco.Cash);
+            CosmeticItem uiCosmetic = Cosmetics.At(ownerUi.CosmeticIndex);
+            ownerUi.grantCosmeticButton.onClick.Invoke();
+            Check(Cosmetics.IsOwned(uiCosmetic.id) && net.OwnerCosmeticGrants == uiCosGrantsStart + 1 &&
+                  net.LastOwnerAction == "grantcosmetic:" + CassNetwork.OwnerPlayFabId + ":" + uiCosmetic.id &&
+                  ownerUi.cosmeticText.text.Contains("[OWNED]"),
+                  "owner panel COSMETIC button grants " + uiCosmetic.id + " text=" + ownerUi.cosmeticText.text);
+            UpgradeItem uiPart = ScooterUpgrades.Catalogue[ownerUi.PartIndex];
+            ownerUi.grantPartButton.onClick.Invoke();
+            Check(ScooterUpgrades.IsOwned(uiPart.id) && net.OwnerPartGrants == uiPartGrantsStart + 1 &&
+                  net.LastOwnerAction == "grantpart:" + CassNetwork.OwnerPlayFabId + ":" + uiPart.id &&
+                  ownerUi.partText.text.Contains("[OWNED]"),
+                  "owner panel PART button grants " + uiPart.id + " text=" + ownerUi.partText.text);
+            ownerUi.SelectNextCosmetic();
+            ownerUi.SelectPrevCosmetic();
+            ownerUi.SelectNextPart();
+            ownerUi.SelectPrevPart();
+            Check(ownerUi.CosmeticIndex == 0 && ownerUi.PartIndex == 0, "owner panel cosmetic/part selectors wrap cleanly");
+
+            // Moderation buttons on the selected local target + remote-id persistence.
+            ownerUi.muteButton.onClick.Invoke();
+            Check(net.IsMutedPlayFabId(CassNetwork.OwnerPlayFabId) && ownerUi.muteButtonLabel.text == "UNMUTE" &&
+                  PlayerPrefs.GetString(CassNetwork.MuteListPrefKey, "").Contains(CassNetwork.OwnerPlayFabId),
+                  "owner panel MUTE persists the PlayFab id and flips to UNMUTE");
+            ownerUi.muteButton.onClick.Invoke();
+            Check(!net.IsMutedPlayFabId(CassNetwork.OwnerPlayFabId) && ownerUi.muteButtonLabel.text == "MUTE" &&
+                  PlayerPrefs.GetString(CassNetwork.MuteListPrefKey, "") == "",
+                  "owner panel UNMUTE clears the mute and restores the MUTE label");
+            ownerUi.kickButton.onClick.Invoke();
+            Check(net.SelfKickedByOwner && ownerUi.statusText.text.Contains("KICKED"),
+                "owner panel KICK targets the selected player status=" + ownerUi.statusText.text);
+            SetField(net, "<SelfKickedByOwner>k__BackingField", false);
+            ownerUi.banButton.onClick.Invoke();
+            Check(net.IsBannedPlayFabId(CassNetwork.OwnerPlayFabId) && net.SelfKickedByOwner &&
+                  PlayerPrefs.GetString(CassNetwork.BanListPrefKey, "").Contains(CassNetwork.OwnerPlayFabId),
+                  "owner panel BAN persists the PlayFab id ban and removes the target");
+            Check(net.SendOwnerAction("unban", CassNetwork.OwnerPlayFabId) && !net.IsBannedPlayFabId(CassNetwork.OwnerPlayFabId) &&
+                  PlayerPrefs.GetString(CassNetwork.BanListPrefKey, "") == "",
+                "owner unban clears the panel ban");
+            SetField(net, "<SelfKickedByOwner>k__BackingField", false);
+            Check(net.SendOwnerAction("ban", "5E241F0A99246A61") && net.IsBannedPlayFabId("5E241F0A99246A61") &&
+                  PlayerPrefs.GetString(CassNetwork.BanListPrefKey, "").Contains("5E241F0A99246A61"),
+                "owner ban of a remote PlayFab id persists to PlayerPrefs");
+            net.LoadModerationLists();
+            Check(net.IsBannedPlayFabId("5E241F0A99246A61"), "ban list reloads from PlayerPrefs");
+            Check(net.SendOwnerAction("unban", "5E241F0A99246A61") && !net.IsBannedPlayFabId("5E241F0A99246A61") &&
+                  PlayerPrefs.GetString(CassNetwork.BanListPrefKey, "") == "",
+                "unban removes the remote PlayFab id");
+            Check(net.SendOwnerAction("mute", "5E241F0A99246A61") && net.IsMutedPlayFabId("5E241F0A99246A61") &&
+                  PlayerPrefs.GetString(CassNetwork.MuteListPrefKey, "").Contains("5E241F0A99246A61"),
+                "owner mute of a remote PlayFab id persists to PlayerPrefs");
+            net.LoadModerationLists();
+            Check(net.IsMutedPlayFabId("5E241F0A99246A61"), "mute list reloads from PlayerPrefs");
+            Check(net.SendOwnerAction("unmute", "5E241F0A99246A61") && !net.IsMutedPlayFabId("5E241F0A99246A61") &&
+                  PlayerPrefs.GetString(CassNetwork.MuteListPrefKey, "") == "",
+                "unmute removes the remote PlayFab id");
+
+            // Modal lifecycle + exclusivity.
+            ownerUi.closeButton.onClick.Invoke();
+            // Batch mode never holds CursorLockMode.Locked; assert the lock via visible.
+            Check(!ownerUi.PanelOpen && !OwnerMenuUI.AnyModalOpen && !CassNetworkUI.AnyModalOpen && !CassNetworkUI.BlocksGameplay &&
+                  !Cursor.visible,
+                "owner panel close button closes it and re-locks the cursor");
+            ownerUi.ownerButton.onClick.Invoke();
+            Check(ownerUi.PanelOpen && OwnerMenuUI.AnyModalOpen && CassNetworkUI.BlocksGameplay, "HUD OWNER button opens the owner panel");
+            Check(ownerUi.panel.transform.GetSiblingIndex() == ownerUi.panel.transform.parent.childCount - 1,
+                "open owner panel renders above every other HUD sibling");
+            Check(CassNetworkUI.CloseModalOnEscape() && !ownerUi.PanelOpen && !CassNetworkUI.BlocksGameplay,
+                "ESC closes the owner panel");
+            ownerUi.OpenPanel();
+            netUi.OpenRoomPanel();
+            Check(!ownerUi.PanelOpen && netUi.roomPanel.activeSelf && !OwnerMenuUI.AnyModalOpen,
+                "opening ROOM panel closes the owner panel");
+            netUi.ClosePanels();
+            ownerUi.OpenPanel();
+            netUi.OpenChatPanel();
+            Check(!ownerUi.PanelOpen && netUi.chatPanel.activeSelf, "opening CHAT panel closes the owner panel");
+            netUi.ClosePanels();
+            ownerUi.OpenPanel();
+            OwnerMenuUI.ForceCloseAll();
+            Check(!ownerUi.PanelOpen && !OwnerMenuUI.AnyModalOpen && !CassNetworkUI.BlocksGameplay,
+                "OwnerMenuUI.ForceCloseAll closes the panel");
+
+            // Clean owner state and confirm the lock closes again for a non-owner.
+            Cosmetics.ClearAll();
+            ScooterUpgrades.ClearAll();
+            eco.ResetProgress();
+            net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_TEST_ACCOUNT", NewlyCreated = false });
+            Check(!net.IsOwner && !ownerUi.ownerButton.gameObject.activeSelf, "owner button hides again for a non-owner login");
+            ownerUi.OpenPanel();
+            Check(!ownerUi.PanelOpen && !OwnerMenuUI.AnyModalOpen, "non-owner login cannot open the owner panel");
 
             // Restore default settings after the run.
             GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;

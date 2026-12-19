@@ -17,7 +17,7 @@ namespace CassPrototype
         {
             get
             {
-                return (Instance != null && Instance.ModalOpen) || ScooterCustomise.AnyModalOpen || HudCustomiser.AnyModalOpen || StoreUI.AnyModalOpen || CosmeticsUI.AnyModalOpen || QuestsUI.AnyModalOpen;
+                return (Instance != null && Instance.ModalOpen) || ScooterCustomise.AnyModalOpen || HudCustomiser.AnyModalOpen || StoreUI.AnyModalOpen || CosmeticsUI.AnyModalOpen || QuestsUI.AnyModalOpen || OwnerMenuUI.AnyModalOpen;
             }
         }
         public static bool BlocksGameplay
@@ -67,6 +67,7 @@ namespace CassPrototype
         {
             Instance = this;
             if (network == null) network = FindFirstObjectByType<CassNetwork>();
+            OwnerMenuUI.EnsureInstance();
 
             if (roomPanel != null) roomPanel.SetActive(false);
             if (chatPanel != null) chatPanel.SetActive(false);
@@ -148,6 +149,7 @@ namespace CassPrototype
             StoreUI.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
+            OwnerMenuUI.ForceCloseAll();
             if (chatPanel != null) chatPanel.SetActive(false);
             if (roomPanel != null) roomPanel.SetActive(true);
             ReleaseCursor();
@@ -162,6 +164,7 @@ namespace CassPrototype
             StoreUI.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
+            OwnerMenuUI.ForceCloseAll();
             if (roomPanel != null) roomPanel.SetActive(false);
             if (chatPanel != null) chatPanel.SetActive(true);
             ReleaseCursor();
@@ -179,6 +182,7 @@ namespace CassPrototype
         public void ForceCloseModals()
         {
             CassTextField.ClearFocus();
+            OwnerMenuUI.ForceCloseAll();
             if (roomPanel != null) roomPanel.SetActive(false);
             if (chatPanel != null) chatPanel.SetActive(false);
         }
@@ -186,6 +190,7 @@ namespace CassPrototype
         // Called by PauseMenu.Update on ESC. Returns true when a social or customise panel consumed it.
         public static bool CloseModalOnEscape()
         {
+            if (OwnerMenuUI.CloseModalOnEscape()) return true;
             if (CosmeticsUI.CloseModalOnEscape()) return true;
             if (QuestsUI.CloseModalOnEscape()) return true;
             if (StoreUI.CloseModalOnEscape()) return true;
@@ -198,6 +203,7 @@ namespace CassPrototype
 
         public static void ForceCloseAll()
         {
+            OwnerMenuUI.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
             StoreUI.ForceCloseAll();

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,6 +44,15 @@ namespace CassPrototype
         const byte ChatEventCode = 42;
         public const byte PositionEventCode = 43;
         public const byte ScooterEventCode = 44;
+        public const byte OwnerEventCode = 45;
+        // Only this PlayFab account sees the OWNER HUD button and passes the
+        // receiver-side check on every owner action event.
+        public const string OwnerPlayFabId = "63EDF734EFF13B7F";
+        public const string PlayerPlayFabIdPropKey = "pf";
+        public const string PlayerOwnerPropKey = "ow";
+        public const string BanListPrefKey = "cass.bans";
+        public const string MuteListPrefKey = "cass.muted";
+        public const int MaxOwnerCashGrant = 10000000;
         public const string CustomIdPrefKey = "cass.playfab.customid";
         public const string LegacyCustomIdPrefKey = "cass.playfab.customid.legacy";
         public const string DeviceIdPrefKey = "cass.device.id";
@@ -154,6 +163,14 @@ namespace CassPrototype
         public string LastLoginError { get; private set; } = "";
         public bool LoginBlockedByPlayerCreation { get; private set; }
         public bool VoiceMuted { get; private set; }
+        public int OwnerActionsApplied { get; private set; }
+        public int RejectedOwnerEvents { get; private set; }
+        public int OwnerCashGrants { get; private set; }
+        public int OwnerCosmeticGrants { get; private set; }
+        public int OwnerPartGrants { get; private set; }
+        public string LastOwnerAction { get; private set; } = "";
+        public bool SelfKickedByOwner { get; private set; }
+        public bool IsOwner { get { return IsPlayFabLoggedIn && IsOwnerPlayFabId(PlayFabId); } }
         // Persisted device-locked id: derived from SystemInfo.deviceUniqueIdentifier so
         // every launch (and cache clear with the same browser/device) resolves to the
         // SAME PlayFab account, instead of minting a fresh random player per visit.
@@ -219,6 +236,11 @@ namespace CassPrototype
         int reconnectAttempts;
         string lastRoom = "";
         bool rejoinOnMaster;
+        readonly HashSet<string> bannedPlayFabIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> mutedPlayFabIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<int> mutedActorNumbers = new HashSet<int>();
+        readonly HashSet<int> explicitMutedActors = new HashSet<int>();
+        float voiceMuteTimer;
 
         static readonly RaiseEventOptions OthersOnly = new RaiseEventOptions { Receivers = ReceiverGroup.Others };
 
@@ -229,6 +251,7 @@ namespace CassPrototype
             VoiceMuted = false;
             LocalPlayerName = BuildLocalPlayerName();
             PlayFabId = PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            LoadModerationLists();
             PhotonNetwork.NickName = LocalPlayerName;
             if (positionSource == null)
             {
@@ -258,6 +281,8 @@ namespace CassPrototype
                 TickReconnect();
                 if (RemotePlayers.Count > 0) RemotePlayers.Clear();
                 if (RemoteScooters.Count > 0) RemoteScooters.Clear();
+                if (mutedActorNumbers.Count > 0) mutedActorNumbers.Clear();
+                if (explicitMutedActors.Count > 0) explicitMutedActors.Clear();
                 positionSendTimer = 0f;
                 return;
             }
@@ -284,6 +309,16 @@ namespace CassPrototype
                     bool gone = PhotonNetwork.CurrentRoom.GetPlayer(r.ActorNumber, false) == null;
                     bool self = PhotonNetwork.LocalPlayer != null && r.ActorNumber == PhotonNetwork.LocalPlayer.ActorNumber;
                     if (r.ActorNumber <= 0 || self || stale || gone) RemotePlayers.RemoveAt(i);
+                }
+            }
+
+            if (mutedPlayFabIds.Count > 0 || mutedActorNumbers.Count > 0)
+            {
+                voiceMuteTimer -= Time.unscaledDeltaTime;
+                if (voiceMuteTimer <= 0f)
+                {
+                    voiceMuteTimer = 0.5f;
+                    ApplyVoiceMutes();
                 }
             }
         }
@@ -606,10 +641,12 @@ namespace CassPrototype
             PlayerPrefs.SetString(CustomIdPrefKey, GetOrCreateCustomId());
             PlayerPrefs.SetString(PlayFabIdPrefKey, PlayFabId);
             PlayerPrefs.Save();
+            PublishLocalIdentity();
             CloudStatus = "LOADING PROGRESS";
             Debug.Log("[CASS] PlayFab login OK, PlayFabId=" + PlayFabId +
                       " newlyCreated=" + LastAccountNewlyCreated +
                       " customId=" + GetOrCreateCustomId());
+            RaiseState();
         }
 
         // Clears the in-memory session (stored custom id / PlayFab id stay on disk so
@@ -629,6 +666,7 @@ namespace CassPrototype
             cashPending = false;
             cashCurrencyMissing = false;
             CashSyncStatus = "OFFLINE";
+            PublishLocalIdentity();
             RaiseState();
         }
 
@@ -910,7 +948,7 @@ namespace CassPrototype
         // While a request is in flight the newest values are held and sent on completion.
         public bool SaveProgress(int cash, int level, float xp)
         {
-            if (!IsPlayFabLoggedIn) return false;
+            if (!IsPlayFabLoggedIn || !AutoConnectEnabled) return false;
             if (saveInFlight)
             {
                 savePending = true;
@@ -987,7 +1025,7 @@ namespace CassPrototype
         // pushed and sends the difference on every save.
         public bool SyncCash(int cash)
         {
-            if (!IsPlayFabLoggedIn || cashCurrencyMissing || legacyEconomyBlocked) return false;
+            if (!IsPlayFabLoggedIn || !AutoConnectEnabled || cashCurrencyMissing || legacyEconomyBlocked) return false;
             int target = Mathf.Max(0, cash);
             if (cashInFlight || purchasesInFlight > 0)
             {
@@ -1702,11 +1740,27 @@ namespace CassPrototype
         public void OnJoinedRoom()
         {
             connecting = false;
+            SelfKickedByOwner = false;
             AttachVoiceRecorder();
+            PublishLocalIdentity();
             RemotePlayers.Clear();
             RemoteScooters.Clear();
+            mutedActorNumbers.Clear();
+            explicitMutedActors.Clear();
             positionSendTimer = 0f;
             pruneTimer = 0f;
+
+            // A ban persisted by any client that received the owner's ban event is
+            // re-checked here so a banned PlayFab id never stays in a room.
+            string ownPf = !string.IsNullOrEmpty(PlayFabId) ? PlayFabId : PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            if (IsBannedPlayFabId(ownPf))
+            {
+                SetStatus("BANNED");
+                AddSystemLine("YOU ARE BANNED FROM ROOMS");
+                if (PhotonNetwork.InRoom) PhotonNetwork.LeaveRoom();
+                return;
+            }
+
             string code = RoomCode;
             lastRoom = code;
             reconnectPending = false;
@@ -1714,6 +1768,7 @@ namespace CassPrototype
             Debug.Log("[CASS] Photon joined room " + code + ".");
             SetStatus("IN ROOM " + code);
             AddSystemLine("JOINED ROOM " + code);
+            ApplyVoiceMutes();
         }
 
         public void OnJoinRoomFailed(short returnCode, string message)
@@ -1736,6 +1791,8 @@ namespace CassPrototype
         {
             RemotePlayers.Clear();
             RemoteScooters.Clear();
+            mutedActorNumbers.Clear();
+            explicitMutedActors.Clear();
             AddSystemLine("LEFT ROOM");
             if (pendingRoom != null || pendingRandom)
             {
@@ -1752,6 +1809,14 @@ namespace CassPrototype
         public void OnPlayerEnteredRoom(Photon.Realtime.Player newPlayer)
         {
             string nick = newPlayer != null ? newPlayer.NickName : "PLAYER";
+            string newPf = GetPlayerPlayFabId(newPlayer);
+            if (newPlayer != null && PhotonNetwork.IsMasterClient && IsBannedPlayFabId(newPf))
+            {
+                AddSystemLine(nick + " IS BANNED - REMOVED");
+                PhotonNetwork.CloseConnection(newPlayer);
+                RaiseState();
+                return;
+            }
             AddSystemLine(nick + " JOINED THE ROOM");
             RaiseState();
         }
@@ -1765,7 +1830,22 @@ namespace CassPrototype
         }
 
         public void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged) { RaiseState(); }
-        public void OnPlayerPropertiesUpdate(Photon.Realtime.Player targetPlayer, Hashtable changedProps) { RaiseState(); }
+        public void OnPlayerPropertiesUpdate(Photon.Realtime.Player targetPlayer, Hashtable changedProps)
+        {
+            if (targetPlayer != null)
+            {
+                if (mutedPlayFabIds.Count > 0 || mutedActorNumbers.Count > 0 || explicitMutedActors.Count > 0)
+                    ApplyVoiceMutes();
+                string pf = GetPlayerPlayFabId(targetPlayer);
+                if (!targetPlayer.IsLocal && PhotonNetwork.IsMasterClient && IsBannedPlayFabId(pf))
+                {
+                    string nick = string.IsNullOrEmpty(targetPlayer.NickName) ? "PLAYER" + targetPlayer.ActorNumber : targetPlayer.NickName;
+                    AddSystemLine(nick + " IS BANNED - REMOVED");
+                    PhotonNetwork.CloseConnection(targetPlayer);
+                }
+            }
+            RaiseState();
+        }
         public void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient) { RaiseState(); }
 
         public void OnEvent(EventData photonEvent)
@@ -1781,8 +1861,18 @@ namespace CassPrototype
                 HandleScooterEvent(photonEvent.Sender, photonEvent.CustomData);
                 return;
             }
+            if (photonEvent.Code == OwnerEventCode)
+            {
+                Photon.Realtime.Player senderPlayer = PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null
+                    ? PhotonNetwork.CurrentRoom.GetPlayer(photonEvent.Sender, false) : null;
+                // The sender's PlayFab id comes ONLY from their Photon custom
+                // properties, never from fields inside the payload.
+                HandleOwnerActionFrom(GetPlayerPlayFabId(senderPlayer), photonEvent.CustomData as IDictionary);
+                return;
+            }
             if (photonEvent.Code != ChatEventCode) return;
             if (PhotonNetwork.LocalPlayer != null && photonEvent.Sender == PhotonNetwork.LocalPlayer.ActorNumber) return;
+            if (IsActorMuted(photonEvent.Sender)) return;
 
             IDictionary data = photonEvent.CustomData as IDictionary;
             if (data == null || !data.Contains("s") || !data.Contains("m")) return;
@@ -1791,6 +1881,318 @@ namespace CassPrototype
             if (string.IsNullOrEmpty(sender)) sender = "PLAYER";
             if (string.IsNullOrEmpty(message)) return;
             AddChatLine(sender + ": " + message);
+        }
+
+        // ---------------- owner actions + moderation ----------------
+
+        public bool IsOwnerPlayFabId(string pf)
+        {
+            return !string.IsNullOrEmpty(pf) && string.Equals(pf, OwnerPlayFabId, StringComparison.Ordinal);
+        }
+
+        public string GetPlayerPlayFabId(Photon.Realtime.Player player)
+        {
+            if (player == null) return "";
+            Hashtable props = player.CustomProperties;
+            if (props == null || !props.ContainsKey(PlayerPlayFabIdPropKey)) return "";
+            return (props[PlayerPlayFabIdPropKey] as string) ?? "";
+        }
+
+        // Pushes this client's PlayFab id + owner flag onto the Photon player so
+        // room members can target grants and receiver checks read sender identity
+        // from the published player property, never from an event payload.
+        public void PublishLocalIdentity()
+        {
+            if (!PhotonNetwork.InRoom || PhotonNetwork.LocalPlayer == null) return;
+            string pf = !string.IsNullOrEmpty(PlayFabId) ? PlayFabId : PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            bool owner = IsOwner;
+            Hashtable current = PhotonNetwork.LocalPlayer.CustomProperties;
+            if (current != null && current.ContainsKey(PlayerPlayFabIdPropKey) && current.ContainsKey(PlayerOwnerPropKey))
+            {
+                string curPf = (current[PlayerPlayFabIdPropKey] as string) ?? "";
+                object rawOwner = current[PlayerOwnerPropKey];
+                bool curOwner = rawOwner is bool && (bool)rawOwner;
+                if (curPf == pf && curOwner == owner) return;
+            }
+            Hashtable props = new Hashtable(2);
+            props[PlayerPlayFabIdPropKey] = pf;
+            props[PlayerOwnerPropKey] = owner;
+            PhotonNetwork.LocalPlayer.SetCustomProperties(props);
+        }
+
+        static void ParseModerationList(string raw, HashSet<string> target)
+        {
+            if (string.IsNullOrEmpty(raw)) return;
+            string[] parts = raw.Split(new[] { ',', ';', '|', ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string id = parts[i].Trim();
+                if (id.Length > 0) target.Add(id);
+            }
+        }
+
+        static string JoinModerationList(HashSet<string> source)
+        {
+            List<string> ids = new List<string>(source);
+            ids.Sort(StringComparer.Ordinal);
+            return string.Join(",", ids.ToArray());
+        }
+
+        public void LoadModerationLists()
+        {
+            bannedPlayFabIds.Clear();
+            mutedPlayFabIds.Clear();
+            ParseModerationList(PlayerPrefs.GetString(BanListPrefKey, ""), bannedPlayFabIds);
+            ParseModerationList(PlayerPrefs.GetString(MuteListPrefKey, ""), mutedPlayFabIds);
+        }
+
+        public void SaveModerationLists()
+        {
+            PlayerPrefs.SetString(BanListPrefKey, JoinModerationList(bannedPlayFabIds));
+            PlayerPrefs.SetString(MuteListPrefKey, JoinModerationList(mutedPlayFabIds));
+            PlayerPrefs.Save();
+        }
+
+        public bool IsBannedPlayFabId(string pf)
+        {
+            return !string.IsNullOrEmpty(pf) && bannedPlayFabIds.Contains(pf);
+        }
+
+        public bool IsMutedPlayFabId(string pf)
+        {
+            return !string.IsNullOrEmpty(pf) && mutedPlayFabIds.Contains(pf);
+        }
+
+        public bool IsActorMuted(int actorNumber)
+        {
+            return actorNumber > 0 && mutedActorNumbers.Contains(actorNumber);
+        }
+
+        // Rebuilds the actor-number filter from room player properties and mutes
+        // the remote voice AudioSources whose stream belongs to a filtered actor.
+        public void ApplyVoiceMutes()
+        {
+            mutedActorNumbers.Clear();
+            if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
+            {
+                foreach (KeyValuePair<int, Photon.Realtime.Player> kv in PhotonNetwork.CurrentRoom.Players)
+                {
+                    Photon.Realtime.Player p = kv.Value;
+                    if (p != null && IsMutedPlayFabId(GetPlayerPlayFabId(p))) mutedActorNumbers.Add(p.ActorNumber);
+                }
+            }
+            foreach (int actor in explicitMutedActors)
+                if (actor > 0) mutedActorNumbers.Add(actor);
+
+            Speaker[] speakers = FindObjectsByType<Speaker>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < speakers.Length; i++)
+            {
+                Speaker speaker = speakers[i];
+                if (speaker == null) continue;
+                AudioSource source = speaker.GetComponent<AudioSource>();
+                if (source == null) continue;
+                bool shouldMute = speaker.RemoteVoice != null && mutedActorNumbers.Contains(speaker.RemoteVoice.PlayerId);
+                if (source.mute != shouldMute) source.mute = shouldMute;
+            }
+        }
+
+        static string NormalizeOwnerAction(string action)
+        {
+            return string.IsNullOrEmpty(action) ? "" : action.Trim().ToLowerInvariant();
+        }
+
+        bool IsValidOwnerAction(string action, string targetPf, int targetActor, string itemId, int amount)
+        {
+            switch (action)
+            {
+                case "grantcash":
+                    return !string.IsNullOrEmpty(targetPf) && amount > 0;
+                case "grantcosmetic":
+                    return !string.IsNullOrEmpty(targetPf) && Cosmetics.Find(itemId) != null;
+                case "grantpart":
+                    return !string.IsNullOrEmpty(targetPf) && ScooterUpgrades.Find(itemId) != null;
+                case "kick":
+                case "mute":
+                case "unmute":
+                    return !string.IsNullOrEmpty(targetPf) || targetActor > 0;
+                case "ban":
+                case "unban":
+                    return !string.IsNullOrEmpty(targetPf);
+                default:
+                    return false;
+            }
+        }
+
+        // Owner-initiated action. Validates ownership and payload, relays to the
+        // room, then applies the local half (self grants + moderation lists).
+        public bool SendOwnerAction(string action, string targetPlayFabId, string itemId = null, int amount = 0, int targetActorNumber = 0)
+        {
+            if (!IsOwner) return false;
+            action = NormalizeOwnerAction(action);
+            string targetPf = targetPlayFabId != null ? targetPlayFabId.Trim() : "";
+            itemId = itemId != null ? itemId.Trim() : "";
+            if (action == "grantcash") amount = Mathf.Clamp(amount, 0, MaxOwnerCashGrant);
+            if (!IsValidOwnerAction(action, targetPf, targetActorNumber, itemId, amount)) return false;
+
+            if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
+            {
+                Hashtable payload = new Hashtable(5);
+                payload["action"] = action;
+                payload["target"] = targetPf;
+                payload["actor"] = targetActorNumber;
+                if (!string.IsNullOrEmpty(itemId)) payload["item"] = itemId;
+                if (amount > 0) payload["amount"] = amount;
+                PhotonNetwork.RaiseEvent(OwnerEventCode, payload, OthersOnly, SendOptions.SendReliable);
+            }
+
+            ApplyOwnerAction(action, targetPf, targetActorNumber, itemId, amount);
+            return true;
+        }
+
+        // Receiver-side validation: only the exact owner PlayFab id passes.
+        public void HandleOwnerActionFrom(string senderPlayFabId, IDictionary data)
+        {
+            if (data == null || !IsOwnerPlayFabId(senderPlayFabId))
+            {
+                RejectedOwnerEvents++;
+                return;
+            }
+            string action = NormalizeOwnerAction(data.Contains("action") ? (data["action"] as string) : null);
+            string targetPf = data.Contains("target") ? ((((data["target"] as string) ?? "")).Trim()) : "";
+            string itemId = data.Contains("item") ? ((((data["item"] as string) ?? "")).Trim()) : "";
+            int targetActor = 0;
+            if (data.Contains("actor")) TryInt(data["actor"], out targetActor);
+            int amount = 0;
+            if (data.Contains("amount")) TryInt(data["amount"], out amount);
+            if (action == "grantcash") amount = Mathf.Clamp(amount, 0, MaxOwnerCashGrant);
+            if (!IsValidOwnerAction(action, targetPf, targetActor, itemId, amount))
+            {
+                RejectedOwnerEvents++;
+                return;
+            }
+            ApplyOwnerAction(action, targetPf, targetActor, itemId, amount);
+        }
+
+        public void ApplyOwnerAction(string action, string targetPf, int targetActor, string itemId, int amount)
+        {
+            action = NormalizeOwnerAction(action);
+            targetPf = targetPf != null ? targetPf.Trim() : "";
+            itemId = itemId != null ? itemId.Trim() : "";
+            string ownPf = !string.IsNullOrEmpty(PlayFabId) ? PlayFabId : PlayerPrefs.GetString(PlayFabIdPrefKey, "");
+            bool selfTarget = (!string.IsNullOrEmpty(targetPf) && !string.IsNullOrEmpty(ownPf) &&
+                               string.Equals(targetPf, ownPf, StringComparison.OrdinalIgnoreCase)) ||
+                              (targetActor > 0 && PhotonNetwork.InRoom && PhotonNetwork.LocalPlayer != null &&
+                               targetActor == PhotonNetwork.LocalPlayer.ActorNumber);
+            string label = action + ":" + (string.IsNullOrEmpty(targetPf) ? ("#" + targetActor) : targetPf);
+            if (!string.IsNullOrEmpty(itemId)) label += ":" + itemId;
+            if (action == "grantcash" && amount > 0) label += ":" + amount;
+
+            switch (action)
+            {
+                case "grantcash":
+                    if (!selfTarget || amount <= 0) return;
+                    CashGrantReceived?.Invoke(amount);
+                    OwnerCashGrants++;
+                    break;
+                case "grantcosmetic":
+                    if (!selfTarget || Cosmetics.Find(itemId) == null) return;
+                    Cosmetics.Grant(itemId);
+                    OwnerCosmeticGrants++;
+                    PushOwnerCloudSave();
+                    break;
+                case "grantpart":
+                    if (!selfTarget || ScooterUpgrades.Find(itemId) == null) return;
+                    ScooterUpgrades.Grant(itemId);
+                    OwnerPartGrants++;
+                    PushOwnerCloudSave();
+                    break;
+                case "kick":
+                    if (string.IsNullOrEmpty(targetPf) && targetActor <= 0) return;
+                    ApplyOwnerKick(targetPf, targetActor, selfTarget, false);
+                    break;
+                case "ban":
+                {
+                    if (string.IsNullOrEmpty(targetPf)) return;
+                    bool banAdded = bannedPlayFabIds.Add(targetPf);
+                    if (banAdded) SaveModerationLists();
+                    ApplyOwnerKick(targetPf, targetActor, selfTarget, true);
+                    break;
+                }
+                case "unban":
+                    if (string.IsNullOrEmpty(targetPf)) return;
+                    if (bannedPlayFabIds.Remove(targetPf)) SaveModerationLists();
+                    break;
+                case "mute":
+                {
+                    if (string.IsNullOrEmpty(targetPf) && targetActor <= 0) return;
+                    bool muteChanged = false;
+                    if (!string.IsNullOrEmpty(targetPf) && mutedPlayFabIds.Add(targetPf)) muteChanged = true;
+                    if (targetActor > 0 && explicitMutedActors.Add(targetActor)) muteChanged = true;
+                    if (muteChanged) SaveModerationLists();
+                    ApplyVoiceMutes();
+                    break;
+                }
+                case "unmute":
+                {
+                    if (string.IsNullOrEmpty(targetPf) && targetActor <= 0) return;
+                    bool unmuteChanged = false;
+                    if (!string.IsNullOrEmpty(targetPf) && mutedPlayFabIds.Remove(targetPf)) unmuteChanged = true;
+                    if (targetActor > 0 && explicitMutedActors.Remove(targetActor)) unmuteChanged = true;
+                    if (unmuteChanged) SaveModerationLists();
+                    ApplyVoiceMutes();
+                    break;
+                }
+                default:
+                    return;
+            }
+
+            OwnerActionsApplied++;
+            LastOwnerAction = label;
+            RaiseState();
+        }
+
+        void ApplyOwnerKick(string targetPf, int targetActor, bool selfTarget, bool banned)
+        {
+            string verb = banned ? "BANNED" : "KICKED";
+            if (selfTarget)
+            {
+                SelfKickedByOwner = true;
+                AddSystemLine("YOU WERE " + verb + " BY THE OWNER");
+                if (PhotonNetwork.InRoom) PhotonNetwork.LeaveRoom();
+                return;
+            }
+            if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null) return;
+
+            Photon.Realtime.Player target = null;
+            if (targetActor > 0) target = PhotonNetwork.CurrentRoom.GetPlayer(targetActor, false);
+            if (target == null && !string.IsNullOrEmpty(targetPf))
+            {
+                foreach (KeyValuePair<int, Photon.Realtime.Player> kv in PhotonNetwork.CurrentRoom.Players)
+                {
+                    Photon.Realtime.Player p = kv.Value;
+                    if (p != null && string.Equals(GetPlayerPlayFabId(p), targetPf, StringComparison.OrdinalIgnoreCase))
+                    {
+                        target = p;
+                        break;
+                    }
+                }
+            }
+            if (target != null && !target.IsLocal && PhotonNetwork.IsMasterClient)
+            {
+                string nick = string.IsNullOrEmpty(target.NickName) ? ("PLAYER" + target.ActorNumber) : target.NickName;
+                AddSystemLine(nick + " WAS " + verb + " BY THE OWNER");
+                PhotonNetwork.CloseConnection(target);
+            }
+        }
+
+        // Cosmetics/parts grants touch the local inventory, so the owner (or the
+        // receiving target) pushes the full cloud payload; CashLevelSystem only
+        // listens to Cosmetics.Changed, not ScooterUpgrades.Changed.
+        void PushOwnerCloudSave()
+        {
+            if (!IsPlayFabLoggedIn || !AutoConnectEnabled) return;
+            CashLevelSystem eco = FindFirstObjectByType<CashLevelSystem>();
+            if (eco != null) eco.PushCloud();
         }
 
         void HandlePositionEvent(int sender, IDictionary data)

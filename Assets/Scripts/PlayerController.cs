@@ -23,6 +23,9 @@ namespace CassPrototype
         public float interactDistance = 3.2f;
         public float gravity = 22f;
 
+        [Header("ON-FOOT JUMP")]
+        public float jumpSpeed = 7.4f;
+
         [Header("MOUNTED CAMERA")]
         public float mountedLookLimit = 140f;
         public float mountedRecenterDelay = 0.65f;
@@ -67,6 +70,7 @@ namespace CassPrototype
         bool altHeld;
         bool dotHeld;
         bool slashHeld;
+        bool jumpHeld;
         bool aspectOverridden;
 
         void Awake()
@@ -88,6 +92,7 @@ namespace CassPrototype
             lookYaw = 0f;
             lookIdle = 0f;
             verticalVel = -2f;
+            jumpHeld = false;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             if (cameraTransform != null) cameraTransform.localRotation = Quaternion.identity;
             if (cc != null) cc.enabled = true;
@@ -148,11 +153,18 @@ namespace CassPrototype
         {
             ApplyHeight();
             ApplyCameraLens();
-            float dt = Time.deltaTime;
-            if (dt <= 0f) return;
-
             Keyboard kb = Keyboard.current;
             if (kb == null) return;
+            // Paused frames have a frozen clock, so keep the jump latch synced with
+            // the physical key here; a Space released during pause must not leave
+            // jumpHeld latched and swallow the first jump after resuming.
+            if (PauseMenu.IsPaused)
+            {
+                jumpHeld = kb.spaceKey.isPressed;
+                return;
+            }
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
             Mouse mouse = Mouse.current;
 
             // ALT toggles the cursor free (chat / rooms / UI) and back to mouse-look.
@@ -194,6 +206,9 @@ namespace CassPrototype
                 LockCursor(false);
                 vHeld = kb.vKey.isPressed;
                 LookBack = false;
+                // Track the real key while blocked: released during a modal clears
+                // the latch so the next Space jumps, held through it does not.
+                jumpHeld = kb.spaceKey.isPressed;
                 return;
             }
 
@@ -247,6 +262,13 @@ namespace CassPrototype
                 ThirdPerson = !ThirdPerson;
             vHeld = vNow;
 
+            // Space launches only on the rising edge and only while grounded; the
+            // held flag keeps the scooter's own Space jump independent on foot.
+            // Blocked and paused frames sync the latch with the physical key above.
+            bool jumpNow = kb.spaceKey.isPressed;
+            bool jumpPressed = jumpNow && !jumpHeld;
+            jumpHeld = jumpNow;
+
             if (IsMounted)
             {
                 if (cameraTransform != null)
@@ -270,7 +292,11 @@ namespace CassPrototype
 
             if (cc != null && cc.enabled)
             {
-                if (cc.isGrounded) verticalVel = -2f;
+                if (cc.isGrounded)
+                {
+                    verticalVel = -2f;
+                    if (jumpPressed) verticalVel = jumpSpeed;
+                }
                 else verticalVel -= gravity * dt;
 
                 cc.Move((move * (run ? runSpeed : walkSpeed) + Vector3.up * verticalVel) * dt);

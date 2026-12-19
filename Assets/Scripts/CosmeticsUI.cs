@@ -146,6 +146,7 @@ namespace CassPrototype
             HudCustomiser.ForceCloseAll();
             StoreUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
+            OwnerMenuUI.ForceCloseAll();
             CassTextField.ClearFocus();
             if (panel != null) panel.SetActive(true);
             Cursor.lockState = CursorLockMode.None;

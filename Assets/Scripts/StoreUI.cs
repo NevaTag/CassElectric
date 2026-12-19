@@ -114,6 +114,7 @@ namespace CassPrototype
         public void OpenPanel()
         {
             if (CassNetworkUI.Instance != null) CassNetworkUI.Instance.ForceCloseModals();
+            OwnerMenuUI.ForceCloseAll();
             ScooterCustomise.ForceCloseAll();
             HudCustomiser.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();

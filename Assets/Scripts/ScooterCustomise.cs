@@ -639,6 +639,7 @@ namespace CassPrototype
             StoreUI.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
+            OwnerMenuUI.ForceCloseAll();
             CassTextField.ClearFocus();
             if (panel != null) panel.SetActive(true);
             Cursor.lockState = CursorLockMode.None;

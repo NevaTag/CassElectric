@@ -306,10 +306,12 @@ namespace CassPrototype
         public void OpenPanel()
         {
             if (panel == null) return;
+            if (CassNetworkUI.Instance != null) CassNetworkUI.Instance.ForceCloseModals();
             ScooterCustomise.ForceCloseAll();
             StoreUI.ForceCloseAll();
             CosmeticsUI.ForceCloseAll();
             QuestsUI.ForceCloseAll();
+            OwnerMenuUI.ForceCloseAll();
             CassTextField.ClearFocus();
             panel.SetActive(true);
             RefreshPanel();
