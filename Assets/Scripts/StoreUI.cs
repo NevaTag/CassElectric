@@ -62,7 +62,7 @@ namespace CassPrototype
                 {
                     if (rows[i].buyButton == null) continue;
                     string id = rows[i].id;
-                    rows[i].buyButton.onClick.AddListener(() => Buy(id));
+                    rows[i].buyButton.onClick.AddListener(() => ActivateRow(id));
                 }
             }
             ScooterUpgrades.EnsureLoaded();
@@ -123,7 +123,7 @@ namespace CassPrototype
             if (panel != null) panel.SetActive(true);
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
-            SetStatus("PARTS FITTED STAY ON THE SCOOTER", new Color(1f, 1f, 1f, 0.7f));
+            SetStatus("ONE PART PER SECTION - MOTORS + CONTROLLERS CAN RUN A PAIR", new Color(1f, 1f, 1f, 0.7f));
             Refresh();
         }
 
@@ -149,25 +149,58 @@ namespace CassPrototype
             if (Instance != null) Instance.ClosePanel();
         }
 
-        void Buy(string id)
+        // Row button has three jobs: buy an unowned part, fit an owned one, and
+        // add/remove the second motor or controller on a fitted pair.
+        void ActivateRow(string id)
         {
-            string message;
-            PurchaseResult result = ScooterUpgrades.Buy(id, ResolveWallet(), out message);
-            switch (result)
+            UpgradeItem item = ScooterUpgrades.Find(id);
+            if (item == null) return;
+
+            if (!ScooterUpgrades.IsOwned(id))
             {
-                case PurchaseResult.BOUGHT:
-                    SetStatus(message, new Color(0.45f, 0.9f, 0.5f, 1f));
-                    break;
-                case PurchaseResult.ALREADY_OWNED:
-                    SetStatus(message, new Color(1f, 0.72f, 0.3f, 1f));
-                    break;
-                case PurchaseResult.TOO_EXPENSIVE:
-                    SetStatus(message, new Color(1f, 0.35f, 0.3f, 1f));
-                    break;
-                default:
-                    SetStatus(message, new Color(1f, 0.35f, 0.3f, 1f));
-                    break;
+                string message;
+                PurchaseResult result = ScooterUpgrades.Buy(id, ResolveWallet(), out message);
+                switch (result)
+                {
+                    case PurchaseResult.BOUGHT:
+                        SetStatus(message, new Color(0.45f, 0.9f, 0.5f, 1f));
+                        break;
+                    case PurchaseResult.ALREADY_OWNED:
+                        SetStatus(message, new Color(1f, 0.72f, 0.3f, 1f));
+                        break;
+                    case PurchaseResult.TOO_EXPENSIVE:
+                        SetStatus(message, new Color(1f, 0.35f, 0.3f, 1f));
+                        break;
+                    default:
+                        SetStatus(message, new Color(1f, 0.35f, 0.3f, 1f));
+                        break;
+                }
+                lastCash = -1;
+                Refresh();
+                return;
             }
+
+            if (!ScooterUpgrades.IsEquipped(id))
+            {
+                ScooterUpgrades.Equip(id);
+                SetStatus(item.name + " FITTED", new Color(0.45f, 0.9f, 0.5f, 1f));
+            }
+            else if (ScooterUpgrades.IsPairable(id))
+            {
+                int next = ScooterUpgrades.EquippedCount(item.section) >= ScooterUpgrades.MaxPairCount ? 1 : ScooterUpgrades.MaxPairCount;
+                ScooterUpgrades.SetEquippedCount(id, next);
+                if (item.section == UpgradeSection.MOTOR && next >= ScooterUpgrades.MaxPairCount)
+                    SetStatus("SECOND MOTOR FITTED - FRONT HUB LIVE", new Color(1f, 0.72f, 0.3f, 1f));
+                else if (next >= ScooterUpgrades.MaxPairCount)
+                    SetStatus(item.name + " x2 FITTED", new Color(1f, 0.72f, 0.3f, 1f));
+                else
+                    SetStatus(item.name + " x1 FITTED", new Color(1f, 0.72f, 0.3f, 1f));
+            }
+            else
+            {
+                SetStatus(item.name + " ALREADY FITTED", new Color(1f, 0.72f, 0.3f, 1f));
+            }
+
             lastCash = -1;
             Refresh();
         }
@@ -197,21 +230,40 @@ namespace CassPrototype
                     if (item == null) continue;
 
                     bool owned = ScooterUpgrades.IsOwned(item.id);
+                    bool fitted = ScooterUpgrades.IsEquipped(item.id);
+                    bool pairable = ScooterUpgrades.IsPairable(item.id);
+                    int units = fitted ? ScooterUpgrades.EquippedCount(item.section) : 0;
+                    string pairTag = units > 1 ? " x" + units : "";
+
                     if (row.nameText != null) row.nameText.text = item.name;
-                    if (row.effectText != null) row.effectText.text = item.EffectLabel;
+                    if (row.effectText != null) row.effectText.text = item.EffectLabel + (units > 1 ? "   " + pairTag.Trim() : "");
 
                     if (row.priceText != null)
-                        row.priceText.text = owned ? "FITTED" : item.PriceLabel;
+                        row.priceText.text = fitted ? "FITTED" + pairTag : (owned ? "OWNED" : item.PriceLabel);
 
-                    if (row.buyLabel != null) row.buyLabel.text = owned ? "OWNED" : "BUY";
+                    if (row.buyLabel != null)
+                    {
+                        if (!owned) row.buyLabel.text = "BUY";
+                        else if (!fitted) row.buyLabel.text = "EQUIP";
+                        else if (pairable) row.buyLabel.text = units >= ScooterUpgrades.MaxPairCount ? "2ND OFF" : "ADD 2ND";
+                        else row.buyLabel.text = "FITTED";
+                    }
 
                     if (row.buyButton != null)
-                        row.buyButton.interactable = !owned && lastCash >= item.Price;
+                    {
+                        bool canAfford = lastCash >= item.Price;
+                        if (!owned) row.buyButton.interactable = canAfford;
+                        else if (!fitted) row.buyButton.interactable = true;
+                        else row.buyButton.interactable = pairable;
+                    }
 
                     if (row.buyImage != null)
-                        row.buyImage.color = owned
-                            ? new Color(0.24f, 0.45f, 0.28f, 1f)
-                            : (lastCash >= item.Price ? new Color(1f, 0.48f, 0.08f, 1f) : new Color(0.20f, 0.20f, 0.26f, 1f));
+                    {
+                        if (fitted) row.buyImage.color = new Color(0.24f, 0.45f, 0.28f, 1f);
+                        else if (owned) row.buyImage.color = new Color(0.20f, 0.34f, 0.52f, 1f);
+                        else if (lastCash >= item.Price) row.buyImage.color = new Color(1f, 0.48f, 0.08f, 1f);
+                        else row.buyImage.color = new Color(0.20f, 0.20f, 0.26f, 1f);
+                    }
                 }
             }
 
@@ -221,6 +273,7 @@ namespace CassPrototype
                     "ACCEL +" + Mathf.RoundToInt(ScooterUpgrades.AccelerationBonus * 100f) + "%" +
                     "   SPEED +" + Mathf.RoundToInt(ScooterUpgrades.SpeedBonus * 100f) + "%" +
                     "   BRAKING +" + Mathf.RoundToInt(ScooterUpgrades.BrakeBonus * 100f) + "%" +
+                    "   SLOTS " + ScooterUpgrades.EquippedSlotCount + "/4" +
                     "   PARTS " + ScooterUpgrades.OwnedCount + "/" + ScooterUpgrades.Catalogue.Length;
             }
         }

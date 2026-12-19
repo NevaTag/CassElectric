@@ -210,6 +210,21 @@ namespace CassPrototype
             grounded = false;
             wheelieDeg = 0f;
             wheelieRate = 0f;
+            ApplyUpgradeVisuals();
+            ScooterUpgrades.Changed += ApplyUpgradeVisuals;
+        }
+
+        void OnDestroy()
+        {
+            ScooterUpgrades.Changed -= ApplyUpgradeVisuals;
+        }
+
+        // A fitted motor pair puts a hub motor in the front wheel. The visual is a
+        // copy of the rear wheel mesh, so the two ends read identically.
+        void ApplyUpgradeVisuals()
+        {
+            bool pair = ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) >= ScooterUpgrades.MaxPairCount;
+            ScooterMotorVisual.Apply(frontWheelPivot, rearWheelPivot, pair);
         }
 
         // Hard placement used by the garage spawner and the smoke test. Everything the

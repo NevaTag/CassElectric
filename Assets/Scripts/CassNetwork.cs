@@ -50,6 +50,7 @@ namespace CassPrototype
         public const string OwnerPlayFabId = "63EDF734EFF13B7F";
         public const string PlayerPlayFabIdPropKey = "pf";
         public const string PlayerOwnerPropKey = "ow";
+        public const string PlayerUpgradePropKey = "up";
         public const string BanListPrefKey = "cass.bans";
         public const string MuteListPrefKey = "cass.muted";
         public const int MaxOwnerCashGrant = 10000000;
@@ -64,6 +65,7 @@ namespace CassPrototype
         // Parts the rider bought in the store, and the last virtual-currency balance
         // this device pushed, so two devices can never double-count the same cash.
         public const string CloudUpgradesKey = "upgrades";
+        public const string CloudUpgradeEquipKey = "upgradeequip";
         public const string CloudCashMirrorKey = "cashmirror";
         // Cosmetics owned CSV, worn set (tag|hat|skin|hue), and the quest state blob.
         public const string CloudCosmeticsKey = "cosmetics";
@@ -252,6 +254,7 @@ namespace CassPrototype
             LocalPlayerName = BuildLocalPlayerName();
             PlayFabId = PlayerPrefs.GetString(PlayFabIdPrefKey, "");
             LoadModerationLists();
+            ScooterUpgrades.Changed += PublishLocalIdentity;
             PhotonNetwork.NickName = LocalPlayerName;
             if (positionSource == null)
             {
@@ -269,6 +272,7 @@ namespace CassPrototype
         void OnDestroy()
         {
             UnregisterCallbacks();
+            ScooterUpgrades.Changed -= PublishLocalIdentity;
             if (voiceRecorder != null) voiceRecorder.TransmitEnabled = false;
             RemotePlayers.Clear();
             RemoteScooters.Clear();
@@ -748,6 +752,11 @@ namespace CassPrototype
             {
                 Debug.Log("[CASS] PlayFab store parts restored: " + extra.Value);
             }
+            if (data != null && data.TryGetValue(CloudUpgradeEquipKey, out extra) && extra != null &&
+                ScooterUpgrades.ImportEquippedCsv(extra.Value))
+            {
+                Debug.Log("[CASS] PlayFab fitted build restored: " + extra.Value);
+            }
 
             // Cosmetics: grants made as PlayFab inventory items or as the "cosmetics"
             // user-data CSV both land in the local owned list. The owner flag unlocks
@@ -971,6 +980,7 @@ namespace CassPrototype
                 { CloudLevelKey, Mathf.Max(1, level).ToString(CultureInfo.InvariantCulture) },
                 { CloudXpKey, Mathf.Max(0f, xp).ToString("R", CultureInfo.InvariantCulture) },
                 { CloudUpgradesKey, ScooterUpgrades.ExportOwnedCsv() },
+                { CloudUpgradeEquipKey, ScooterUpgrades.ExportEquippedCsv() },
                 { CloudCashMirrorKey, Mathf.Max(0, PlayerPrefs.GetInt(CashMirrorPrefKey, 0)).ToString(CultureInfo.InvariantCulture) },
                 { CloudCosmeticsKey, Cosmetics.ExportOwnedCsv() },
                 { CloudCosmeticEquipKey, Cosmetics.ExportEquipped() },
@@ -1906,17 +1916,20 @@ namespace CassPrototype
             if (!PhotonNetwork.InRoom || PhotonNetwork.LocalPlayer == null) return;
             string pf = !string.IsNullOrEmpty(PlayFabId) ? PlayFabId : PlayerPrefs.GetString(PlayFabIdPrefKey, "");
             bool owner = IsOwner;
+            string build = ScooterUpgrades.ExportEquippedCsv();
             Hashtable current = PhotonNetwork.LocalPlayer.CustomProperties;
             if (current != null && current.ContainsKey(PlayerPlayFabIdPropKey) && current.ContainsKey(PlayerOwnerPropKey))
             {
                 string curPf = (current[PlayerPlayFabIdPropKey] as string) ?? "";
                 object rawOwner = current[PlayerOwnerPropKey];
                 bool curOwner = rawOwner is bool && (bool)rawOwner;
-                if (curPf == pf && curOwner == owner) return;
+                string curBuild = current.ContainsKey(PlayerUpgradePropKey) ? (current[PlayerUpgradePropKey] as string) ?? "" : "";
+                if (curPf == pf && curOwner == owner && curBuild == build) return;
             }
-            Hashtable props = new Hashtable(2);
+            Hashtable props = new Hashtable(3);
             props[PlayerPlayFabIdPropKey] = pf;
             props[PlayerOwnerPropKey] = owner;
+            props[PlayerUpgradePropKey] = build;
             PhotonNetwork.LocalPlayer.SetCustomProperties(props);
         }
 

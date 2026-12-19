@@ -2157,6 +2157,7 @@ namespace CassPrototype.EditorTools
                   uMagura.EffectLabel.Contains("20% BRAKING"),
                 "catalogue buffs match the store sheet");
             Check(CassNetwork.CashCurrencyCode == "CS" && CassNetwork.CloudUpgradesKey == "upgrades" &&
+                  CassNetwork.CloudUpgradeEquipKey == "upgradeequip" &&
                   CassNetwork.CloudCashMirrorKey == "cashmirror" &&
                   CassNetwork.CloudCosmeticsKey == "cosmetics" && CassNetwork.CloudCosmeticEquipKey == "cosmeticequip" &&
                   CassNetwork.CloudQuestsKey == "quests" && CassNetwork.CloudOwnerKey == "owner",
@@ -2206,12 +2207,14 @@ namespace CassPrototype.EditorTools
                       g4Row.priceText.text == "$3,000",
                     "affordable G4 ULTRA row is clickable price=" + g4Row.priceText.text);
                 g4Row.buyButton.onClick.Invoke();
-                Check(ScooterUpgrades.IsOwned("ctrl_g4ultra") && eco.Cash == 27000 &&
+                Check(ScooterUpgrades.IsOwned("ctrl_g4ultra") && ScooterUpgrades.IsEquipped("ctrl_g4ultra") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 1 &&
+                      eco.Cash == 27000 &&
                       PlayerPrefs.GetInt("cass.store.ctrl_g4ultra", 0) == 1 &&
                       PlayerPrefs.GetString(ScooterUpgrades.OwnedCsvKey, "").Contains("ctrl_g4ultra") &&
-                      g4Row.buyLabel.text == "OWNED" && g4Row.priceText.text == "FITTED" && !g4Row.buyButton.interactable &&
+                      g4Row.buyLabel.text == "ADD 2ND" && g4Row.priceText.text == "FITTED" && g4Row.buyButton.interactable &&
                       storeUi.cashText.text == "CASH  $27,000",
-                    "clicking BUY fits G4 ULTRA, charges $3,000, persists pref + updates row cash=" + eco.Cash);
+                    "clicking BUY fits G4 ULTRA, charges $3,000, persists pref + row offers ADD 2ND cash=" + eco.Cash);
                 Check(Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.04f) < 0.0001f &&
                       Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.05f) < 0.0001f &&
                       Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.04f) < 0.001f &&
@@ -2225,33 +2228,61 @@ namespace CassPrototype.EditorTools
                 Check(speedoUi != null && speedoUi.maxSpeedText != null && speedoUi.maxSpeedText.text == "MAX 126 KM/H",
                     "speedometer max label follows effective speed=" + (speedoUi != null && speedoUi.maxSpeedText != null ? speedoUi.maxSpeedText.text : "missing"));
 
-                // Insufficient funds after one purchase: 72V needs $5,500, wallet has $27,000 then drain.
+                // Buying VESC fits its pair in the controller slot and replaces G4 ULTRA.
                 int cashBeforeVesc = eco.Cash;
                 PurchaseResult vescRes = ScooterUpgrades.Buy("ctrl_vesc", eco, out msg);
                 Check(vescRes == PurchaseResult.BOUGHT && eco.Cash == cashBeforeVesc - 8400 && eco.Cash == 18600 &&
-                      msg.Contains("VESC CONTROLLER"),
-                    "VESC pair costs $4,200 x 2 = $8,400 cash=" + eco.Cash);
-                Check(Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.19f) < 0.0001f &&
-                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.15f) < 0.0001f &&
-                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.19f) < 0.001f,
-                    "VESC stacks with G4 ULTRA -> accel +19% speed +15%");
+                      msg.Contains("VESC CONTROLLER") &&
+                      ScooterUpgrades.IsOwned("ctrl_g4ultra") && ScooterUpgrades.IsOwned("ctrl_vesc") &&
+                      !ScooterUpgrades.IsEquipped("ctrl_g4ultra") && ScooterUpgrades.IsEquipped("ctrl_vesc") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 2,
+                    "VESC pair costs $4,200 x 2 = $8,400 and replaces G4 ULTRA in the controller slot cash=" + eco.Cash);
+                Check(Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.30f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.20f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.30f) < 0.001f,
+                    "VESC pair alone gives +30% accel +20% speed, owned G4 ULTRA does not stack");
 
-                // Owned part cannot be bought twice through the row button.
-                int cashBeforeDup = eco.Cash;
+                // Clicking the owned, unfitted G4 ULTRA row equips it for free; clicking
+                // again toggles the second controller on and off.
+                int cashBeforeSwap = eco.Cash;
                 storeUi.rows[0].buyButton.onClick.Invoke();
-                Check(eco.Cash == cashBeforeDup && storeUi.statusText.text.Contains("ALREADY FITTED"),
-                    "clicking an owned row charges nothing status=" + storeUi.statusText.text);
+                Check(eco.Cash == cashBeforeSwap && ScooterUpgrades.IsEquipped("ctrl_g4ultra") &&
+                      !ScooterUpgrades.IsEquipped("ctrl_vesc") && ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 1 &&
+                      g4Row.priceText.text == "FITTED" && g4Row.buyLabel.text == "ADD 2ND" &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.04f) < 0.0001f,
+                    "owned row click fits G4 ULTRA, replaces VESC, charges nothing status=" + storeUi.statusText.text);
+                g4Row.buyButton.onClick.Invoke();
+                Check(ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 2 &&
+                      g4Row.priceText.text == "FITTED x2" && g4Row.buyLabel.text == "2ND OFF" &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.08f) < 0.0001f,
+                    "ADD 2ND fits the second G4 ULTRA controller price=" + g4Row.priceText.text + " label=" + g4Row.buyLabel.text);
+                g4Row.buyButton.onClick.Invoke();
+                Check(ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 1 &&
+                      g4Row.buyLabel.text == "ADD 2ND" && g4Row.buyButton.interactable,
+                    "2ND OFF drops the controller back to one unit");
 
-                // Battery stack: 72V + 84V.
+                // Battery slot: owning 72V + 84V fits only the newer 84V model.
                 eco.AddCash(15300); // 18600 + 15300 = 33900
                 ScooterUpgrades.Buy("batt_72v", eco, out msg);
                 ScooterUpgrades.Buy("batt_84v", eco, out msg);
-                Check(ScooterUpgrades.IsOwned("batt_72v") && ScooterUpgrades.IsOwned("batt_84v") && eco.Cash == 18600 &&
-                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.69f) < 0.0001f &&
-                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.65f) < 0.0001f &&
-                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 198f) < 0.001f &&
-                      Mathf.Abs(GameSettings.MaxSpeedMs - 198f / 3.6f) < 0.001f,
-                    "72V + 84V batteries stack -> accel +69% speed +65% top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0"));
+                Check(ScooterUpgrades.IsOwned("batt_72v") && ScooterUpgrades.IsOwned("batt_84v") &&
+                      ScooterUpgrades.IsEquipped("batt_84v") && !ScooterUpgrades.IsEquipped("batt_72v") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.BATTERY) == 1 &&
+                      eco.Cash == 18600 &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.34f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.35f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 162f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 162f / 3.6f) < 0.001f,
+                    "battery slot holds one model: 84V fitted, 72V owned but off, top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0"));
+                Check(ScooterUpgrades.Equip("batt_72v") && ScooterUpgrades.IsEquipped("batt_72v") &&
+                      !ScooterUpgrades.IsEquipped("batt_84v") &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.24f) < 0.0001f &&
+                      ScooterUpgrades.EquippedSlotCount == 2,
+                    "swapping to 72V unequips 84V in the same battery slot");
+                Check(ScooterUpgrades.Equip("batt_84v") && ScooterUpgrades.IsEquipped("batt_84v") &&
+                      !ScooterUpgrades.IsEquipped("batt_72v") &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.34f) < 0.0001f,
+                    "swapping back to 84V restores the single battery slot");
                 Check(!eco.TrySpend(eco.Cash + 1) && eco.Cash == 18600, "TrySpend refuses when wallet is short");
 
                 // Brakes: Magura $3,400, needs +20% braking.
@@ -2266,39 +2297,118 @@ namespace CassPrototype.EditorTools
                       Mathf.Abs(GameSettings.BrakeDecelerationMs2 - baseBrake * 1.20f) < 0.001f,
                     "MAGURA BRAKES gives +20% braking decel=" + GameSettings.BrakeDecelerationMs2.ToString("0.000"));
 
-                // Motors: G4 MAX, Thunder 3, SpindTend. Buy all three.
+                // Motors: buying each replaces the last in the single motor slot.
                 eco.AddCash(32700);
                 ScooterUpgrades.Buy("motor_g4max", eco, out msg);
                 ScooterUpgrades.Buy("motor_thunder3", eco, out msg);
                 ScooterUpgrades.Buy("motor_spindtend", eco, out msg);
-                Check(ScooterUpgrades.OwnedCount == 8 && Mathf.Abs(ScooterUpgrades.AccelerationBonus - 1.44f) < 0.0001f &&
-                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.45f) < 0.0001f &&
+                Check(ScooterUpgrades.OwnedCount == 8 && eco.Cash == 15300 &&
+                      ScooterUpgrades.IsEquipped("motor_spindtend") &&
+                      !ScooterUpgrades.IsEquipped("motor_g4max") && !ScooterUpgrades.IsEquipped("motor_thunder3") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 1 &&
+                      ScooterUpgrades.EquippedSlotCount == 4 &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 0.74f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.80f) < 0.0001f &&
                       Mathf.Abs(ScooterUpgrades.BrakeBonus - 0.20f) < 0.0001f &&
                       ScooterUpgrades.TotalSpent == 62800 &&
-                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 2.44f) < 0.001f &&
-                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 294f) < 0.001f &&
-                      Mathf.Abs(GameSettings.MaxSpeedMs - 294f / 3.6f) < 0.001f,
-                    "all 8 parts stacked: accel +144%, speed +145%, brake +20%, top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0") +
-                    " spent=" + ScooterUpgrades.TotalSpent);
+                      Mathf.Abs(GameSettings.AccelerationMs2 - baseAccel * 1.74f) < 0.001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 216f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 216f / 3.6f) < 0.001f,
+                    "one model per section: single SPINDTEND fitted + G4 ULTRA + 84V + MAGURA -> accel +74%, speed +80%, top=" +
+                    GameSettings.EffectiveMaxSpeedKmh.ToString("0.0") + " spent=" + ScooterUpgrades.TotalSpent);
+
+                // Motor pair via the store row: ADD 2ND climbs to 2x, 2ND OFF flips back.
                 storeUi.Refresh();
-                Check(storeUi.buildSummaryText.text.Contains("ACCEL +144%") && storeUi.buildSummaryText.text.Contains("SPEED +145%") &&
-                      storeUi.buildSummaryText.text.Contains("BRAKING +20%") && storeUi.buildSummaryText.text.Contains("8/8") &&
-                      g4Row.effectText.text.Contains("%"),
-                    "store build summary reflects stacked buffs summary=" + storeUi.buildSummaryText.text);
+                StoreUI.Row spindRow = storeUi.rows[0];
+                for (int i = 0; i < storeUi.rows.Length; i++)
+                    if (storeUi.rows[i].id == "motor_spindtend") spindRow = storeUi.rows[i];
+                Check(spindRow.buyLabel.text == "ADD 2ND" && spindRow.priceText.text == "FITTED",
+                    "fitted single motor row offers ADD 2ND label=" + spindRow.buyLabel.text + " price=" + spindRow.priceText.text);
+                spindRow.buyButton.onClick.Invoke();
+                Check(ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 2 &&
+                      spindRow.buyLabel.text == "2ND OFF" && spindRow.priceText.text == "FITTED x2" &&
+                      spindRow.effectText.text.Contains("x2") &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 1.14f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.25f) < 0.0001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 270f) < 0.001f &&
+                      Mathf.Abs(GameSettings.MaxSpeedMs - 270f / 3.6f) < 0.001f,
+                    "motor pair doubles SPINDTEND: accel +114%, speed +125%, top=" + GameSettings.EffectiveMaxSpeedKmh.ToString("0.0") +
+                    " status=" + storeUi.statusText.text);
+                Transform hubClone = sc != null && sc.frontWheelPivot != null
+                    ? sc.frontWheelPivot.Find(ScooterMotorVisual.CloneName) : null;
+                bool stockFrontHidden = true;
+                if (sc != null && sc.frontWheelPivot != null)
+                {
+                    for (int i = 0; i < sc.frontWheelPivot.childCount; i++)
+                    {
+                        Transform ch = sc.frontWheelPivot.GetChild(i);
+                        if (ch != hubClone && ch.gameObject.activeSelf) stockFrontHidden = false;
+                    }
+                }
+                Check(sc != null && hubClone != null && hubClone.gameObject.activeSelf && stockFrontHidden &&
+                      hubClone.GetComponentInChildren<MeshRenderer>(true) != null,
+                    "two fitted motors swap the front wheel for the rear-wheel motor hub visual");
+                spindRow.buyButton.onClick.Invoke();
+                bool stockFrontVisible = false;
+                if (sc != null && sc.frontWheelPivot != null)
+                {
+                    for (int i = 0; i < sc.frontWheelPivot.childCount; i++)
+                    {
+                        Transform ch = sc.frontWheelPivot.GetChild(i);
+                        if (ch != hubClone && ch.gameObject.activeSelf)
+                        {
+                            stockFrontVisible = true;
+                            break;
+                        }
+                    }
+                }
+                Check(ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 1 &&
+                      spindRow.buyLabel.text == "ADD 2ND" && spindRow.priceText.text == "FITTED" &&
+                      hubClone != null && !hubClone.gameObject.activeSelf && stockFrontVisible,
+                    "removing the second motor restores the stock front wheel");
+                spindRow.buyButton.onClick.Invoke();
+
+                storeUi.Refresh();
+                Check(storeUi.buildSummaryText.text.Contains("ACCEL +114%") && storeUi.buildSummaryText.text.Contains("SPEED +125%") &&
+                      storeUi.buildSummaryText.text.Contains("BRAKING +20%") && storeUi.buildSummaryText.text.Contains("SLOTS 4/4") &&
+                      storeUi.buildSummaryText.text.Contains("8/8") &&
+                      g4Row.effectText.text.Contains("%") && spindRow.effectText.text.Contains("x2"),
+                    "store build summary reflects fitted slots + pair summary=" + storeUi.buildSummaryText.text);
 
                 string savedCsv = ScooterUpgrades.ExportOwnedCsv();
-                Check(savedCsv.Split(',').Length == 8, "owned parts persist as 8-id CSV=" + savedCsv);
+                string savedEquipped = ScooterUpgrades.ExportEquippedCsv();
+                Check(savedCsv.Split(',').Length == 8 && savedEquipped == "ctrl_g4ultra:1,batt_84v:1,motor_spindtend:2,brake_magura:1" &&
+                      PlayerPrefs.GetString(ScooterUpgrades.EquippedCsvKey, "") == savedEquipped,
+                    "owned parts CSV + fitted build CSV persist: " + savedEquipped);
                 ScooterUpgrades.ClearAll();
-                Check(ScooterUpgrades.OwnedCount == 0 && Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 120f) < 0.001f &&
-                      !PlayerPrefs.HasKey("cass.store.motor_g4max") && !PlayerPrefs.HasKey(ScooterUpgrades.OwnedCsvKey),
-                    "ClearAll removes every part + pref and drops buffs");
+                hubClone = sc != null && sc.frontWheelPivot != null ? sc.frontWheelPivot.Find(ScooterMotorVisual.CloneName) : null;
+                Check(ScooterUpgrades.OwnedCount == 0 && ScooterUpgrades.EquippedSlotCount == 0 &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 0 &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus) < 0.0001f &&
+                      Mathf.Abs(GameSettings.EffectiveMaxSpeedKmh - 120f) < 0.001f &&
+                      !PlayerPrefs.HasKey("cass.store.motor_g4max") && !PlayerPrefs.HasKey(ScooterUpgrades.OwnedCsvKey) &&
+                      !PlayerPrefs.HasKey(ScooterUpgrades.EquippedCsvKey) &&
+                      (hubClone == null || !hubClone.gameObject.activeSelf),
+                    "ClearAll removes owned parts, fitted build + prefs and drops buffs + hub visual");
                 bool imported = ScooterUpgrades.ImportOwnedCsv(savedCsv);
-                Check(imported && ScooterUpgrades.OwnedCount == 8 && Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.45f) < 0.0001f &&
+                Check(imported && ScooterUpgrades.OwnedCount == 8 && ScooterUpgrades.EquippedSlotCount == 4 &&
+                      ScooterUpgrades.IsEquipped("ctrl_vesc") && ScooterUpgrades.IsEquipped("batt_84v") &&
+                      ScooterUpgrades.IsEquipped("motor_spindtend") && ScooterUpgrades.IsEquipped("brake_magura") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 1 &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 0.95f) < 0.0001f &&
                       PlayerPrefs.GetInt("cass.store.motor_spindtend", 0) == 1,
-                    "cloud import restores all owned parts + buffs");
+                    "cloud owned import restores parts and fits best owned model per section speed=" +
+                    ScooterUpgrades.SpeedBonus.ToString("0.00"));
+                bool equippedImported = ScooterUpgrades.ImportEquippedCsv(savedEquipped);
+                Check(equippedImported && ScooterUpgrades.IsEquipped("ctrl_g4ultra") &&
+                      ScooterUpgrades.IsEquipped("motor_spindtend") &&
+                      ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 2 &&
+                      Mathf.Abs(ScooterUpgrades.AccelerationBonus - 1.14f) < 0.0001f &&
+                      Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.25f) < 0.0001f,
+                    "cloud fitted-build import restores the exact pair build");
                 Check(!ScooterUpgrades.ImportOwnedCsv("bogus,not_a_part") && ScooterUpgrades.OwnedCount == 8,
                     "unknown ids in cloud import are ignored");
-                Check(ScooterUpgrades.Buy("ctrl_vesc", eco, out msg) == PurchaseResult.ALREADY_OWNED && msg.Contains("ALREADY FITTED"),
+                Check(ScooterUpgrades.Buy("ctrl_vesc", eco, out msg) == PurchaseResult.ALREADY_OWNED && msg.Contains("ALREADY OWNED"),
                     "Buy returns ALREADY_OWNED for a restored part");
 
                 // ESC closes the store and relocks the mouse. Batch mode never holds
@@ -2897,16 +3007,40 @@ namespace CassPrototype.EditorTools
                 "cloud payload test owns + equips the MTB helmet");
             Cosmetics.WheelHue = 0.25f;
             PlayerPrefs.SetInt(CassNetwork.CashMirrorPrefKey, 123);
+            ScooterUpgrades.ClearAll();
+            ScooterUpgrades.Grant("motor_spindtend");
+            ScooterUpgrades.SetEquippedCount("motor_spindtend", 2);
             Dictionary<string, string> cloudPayload = CassNetwork.BuildCloudSaveData(456, 3, 7.5f);
-            Check(cloudPayload.Count == 8 &&
+            Check(cloudPayload.Count == 9 &&
                   cloudPayload[CassNetwork.CloudCashKey] == "456" &&
                   cloudPayload[CassNetwork.CloudLevelKey] == "3" &&
                   cloudPayload[CassNetwork.CloudXpKey] == "7.5" &&
                   cloudPayload[CassNetwork.CloudCashMirrorKey] == "123" &&
                   cloudPayload[CassNetwork.CloudCosmeticsKey] == Cosmetics.IdMtbHelmet &&
                   cloudPayload[CassNetwork.CloudCosmeticEquipKey] == "|" + Cosmetics.IdMtbHelmet + "||0.25" &&
+                  cloudPayload[CassNetwork.CloudUpgradeEquipKey] == "motor_spindtend:2" &&
                   cloudPayload[CassNetwork.CloudQuestsKey].Contains("dayIndex"),
-                "cloud save payload carries cash/level/xp/upgrades/cashmirror/cosmetics/equip/quests");
+                "cloud save payload carries cash/level/xp/upgrades/upgradeequip/cashmirror/cosmetics/equip/quests");
+
+            // PlayFab restore of parts + fitted build from user data (owned first, then build).
+            ScooterUpgrades.ClearAll();
+            Dictionary<string, UserDataRecord> buildCloud = new Dictionary<string, UserDataRecord>
+            {
+                { CassNetwork.CloudUpgradesKey, new UserDataRecord { Value = "ctrl_vesc,motor_spindtend,batt_84v" } },
+                { CassNetwork.CloudUpgradeEquipKey, new UserDataRecord { Value = "ctrl_vesc:2,batt_84v:1,motor_spindtend:2" } }
+            };
+            int buildLoadsBefore = net.CloudLoadSuccesses;
+            InvokeArgs(onCloudDataLoaded, net, new GetUserDataResult { Data = buildCloud });
+            Check(net.CloudLoadSuccesses == buildLoadsBefore + 1 && ScooterUpgrades.OwnedCount == 3 &&
+                  ScooterUpgrades.IsEquipped("ctrl_vesc") && ScooterUpgrades.IsEquipped("batt_84v") &&
+                  ScooterUpgrades.IsEquipped("motor_spindtend") &&
+                  ScooterUpgrades.EquippedCount(UpgradeSection.CONTROLLER) == 2 &&
+                  ScooterUpgrades.EquippedCount(UpgradeSection.MOTOR) == 2 &&
+                  ScooterUpgrades.EquippedSlotCount == 3 &&
+                  Mathf.Abs(ScooterUpgrades.AccelerationBonus - 1.40f) < 0.0001f &&
+                  Mathf.Abs(ScooterUpgrades.SpeedBonus - 1.40f) < 0.0001f,
+                "PlayFab user data restores owned parts + fitted build (VESC pair + SPINDTEND pair + 84V)");
+            ScooterUpgrades.ClearAll();
 
             Cosmetics.ClearAll();
             Quests.ClearAll();

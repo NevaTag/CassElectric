@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ExitGames.Client.Photon;
 using Photon.Pun;
 using UnityEngine;
 
@@ -37,6 +38,8 @@ namespace CassPrototype
             public GameObject scooterRoot;
             public GameObject riderRoot;
             public float lastSeen;
+            public bool motorVisualReady;
+            public bool frontMotorPair;
         }
 
         readonly Dictionary<int, Proxy> proxies = new Dictionary<int, Proxy>();
@@ -179,6 +182,32 @@ namespace CassPrototype
                 proxy.riderRoot.transform.position = info.PlayerPosition;
                 proxy.riderRoot.transform.rotation = Quaternion.Euler(0f, info.PlayerYaw, 0f);
             }
+
+            // A remote rider's fitted motor pair is published on their player
+            // property; mirror it on the proxy so other clients see the front hub.
+            bool wantFrontMotor = false;
+            if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
+            {
+                Photon.Realtime.Player owner = PhotonNetwork.CurrentRoom.GetPlayer(info.ActorNumber);
+                if (owner != null)
+                {
+                    Hashtable props = owner.CustomProperties;
+                    object rawBuild;
+                    if (props != null && props.TryGetValue(CassNetwork.PlayerUpgradePropKey, out rawBuild))
+                        wantFrontMotor = ScooterUpgrades.CsvHasPair(rawBuild as string, UpgradeSection.MOTOR);
+                }
+            }
+            if (!proxy.motorVisualReady || proxy.frontMotorPair != wantFrontMotor)
+            {
+                proxy.motorVisualReady = true;
+                proxy.frontMotorPair = wantFrontMotor;
+                if (proxy.scooterRoot != null)
+                {
+                    Transform frontPivot = FindDeep(proxy.scooterRoot.transform, "WHEEL_FRONT_PIVOT");
+                    Transform rearPivot = FindDeep(proxy.scooterRoot.transform, "WHEEL_REAR_PIVOT");
+                    ScooterMotorVisual.Apply(frontPivot, rearPivot, wantFrontMotor);
+                }
+            }
         }
 
         Proxy CreateProxy(int actorNumber)
@@ -287,6 +316,18 @@ namespace CassPrototype
 
             MonoBehaviour[] behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
             for (int i = 0; i < behaviours.Length; i++) DestroyImmediateSafe(behaviours[i]);
+        }
+
+        static Transform FindDeep(Transform root, string name)
+        {
+            if (root == null) return null;
+            if (root.name == name) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform found = FindDeep(root.GetChild(i), name);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         static void DestroyImmediateSafe(Object target)

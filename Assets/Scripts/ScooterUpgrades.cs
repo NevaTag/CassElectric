@@ -77,13 +77,21 @@ namespace CassPrototype
         }
     }
 
-    // Owned parts + the stacked buff totals they feed into GameSettings.
+    // Owned parts, the fitted build and the buff totals that build feeds into
+    // GameSettings. One model per section; motors and controllers can be fitted
+    // as a pair, and a motor pair drives the front-wheel hub visual.
+    //
     // Purchases persist in PlayerPrefs and ride up to PlayFab user data with the
-    // rest of the progress save, so a reinstall keeps the build.
+    // rest of the progress save, so a reinstall keeps both the parts and the build.
     public static class ScooterUpgrades
     {
         public const string KeyPrefix = "cass.store.";
         public const string OwnedCsvKey = "cass.store.owned";
+        public const string EquippedCsvKey = "cass.store.equipped";
+        public const string EquipKeyPrefix = "cass.store.equip.";
+
+        public const int MaxPairCount = 2;
+        const int SectionCount = 4;
 
         // Prices: cheapest part $3,000, best part $15,000, higher tiers climb fast.
         public static readonly UpgradeItem[] Catalogue =
@@ -112,6 +120,8 @@ namespace CassPrototype
         public static event Action Changed;
 
         static readonly HashSet<string> owned = new HashSet<string>();
+        static readonly string[] equippedId = new string[SectionCount];
+        static readonly int[] equippedUnits = new int[SectionCount];
         static bool loaded;
         static float cachedAccel = -1f, cachedSpeed = -1f, cachedBrake = -1f;
 
@@ -120,6 +130,8 @@ namespace CassPrototype
             if (loaded) return;
             loaded = true;
             owned.Clear();
+            Array.Clear(equippedId, 0, equippedId.Length);
+            Array.Clear(equippedUnits, 0, equippedUnits.Length);
 
             // The CSV key is the authoritative list; the per-item ints are the legacy
             // shape kept in sync so either read path gives the same answer.
@@ -140,6 +152,14 @@ namespace CassPrototype
                 UpgradeItem item = Catalogue[i];
                 if (PlayerPrefs.GetInt(KeyPrefix + item.id, 0) == 1) owned.Add(item.id);
             }
+
+            // A save from before fitted builds existed has owned parts but no
+            // equipped key. Fit the best owned model per section once, then keep
+            // the player's choices from then on.
+            bool hasEquippedSave = PlayerPrefs.HasKey(EquippedCsvKey);
+            if (hasEquippedSave) ParseEquippedCsv(PlayerPrefs.GetString(EquippedCsvKey, ""));
+            EnsureEquippedValid(!hasEquippedSave);
+            if (!hasEquippedSave) SaveEquipped();
             RebuildCache();
         }
 
@@ -149,14 +169,122 @@ namespace CassPrototype
             for (int i = 0; i < Catalogue.Length; i++)
             {
                 UpgradeItem item = Catalogue[i];
-                if (!owned.Contains(item.id)) continue;
-                a += item.accelPct;
-                s += item.speedPct;
-                b += item.brakePct;
+                int units = EquippedUnits(item);
+                if (units <= 0) continue;
+                a += item.accelPct * units;
+                s += item.speedPct * units;
+                b += item.brakePct * units;
             }
             cachedAccel = a / 100f;
             cachedSpeed = s / 100f;
             cachedBrake = b / 100f;
+        }
+
+        static int SectionIndex(UpgradeSection section)
+        {
+            int i = (int)section;
+            return i >= 0 && i < SectionCount ? i : -1;
+        }
+
+        static int EquippedUnits(UpgradeItem item)
+        {
+            int idx = SectionIndex(item.section);
+            if (idx < 0) return 0;
+            if (equippedId[idx] != item.id) return 0;
+            return Mathf.Clamp(equippedUnits[idx], 1, IsPairable(item.section) ? MaxPairCount : 1);
+        }
+
+        static bool IsPairable(UpgradeSection section)
+        {
+            return section == UpgradeSection.CONTROLLER || section == UpgradeSection.MOTOR;
+        }
+
+        static int DefaultUnits(UpgradeItem item)
+        {
+            return IsPairable(item.section) ? Mathf.Clamp(item.units, 1, MaxPairCount) : 1;
+        }
+
+        // Fits a model in its section, replacing whatever was there. Does not fire
+        // Changed; callers decide when a single notification covers the whole edit.
+        static bool FitInternal(UpgradeItem item)
+        {
+            int idx = SectionIndex(item.section);
+            if (idx < 0) return false;
+            int units = DefaultUnits(item);
+            bool changed = equippedId[idx] != item.id || equippedUnits[idx] != units;
+            equippedId[idx] = item.id;
+            equippedUnits[idx] = units;
+            return changed;
+        }
+
+        static void EnsureEquippedValid(bool fillEmptySections)
+        {
+            for (int i = 0; i < SectionCount; i++)
+            {
+                if (string.IsNullOrEmpty(equippedId[i])) continue;
+                UpgradeItem item = Find(equippedId[i]);
+                if (item == null || (int)item.section != i || !owned.Contains(item.id))
+                {
+                    equippedId[i] = null;
+                    equippedUnits[i] = 0;
+                }
+            }
+
+            if (!fillEmptySections) return;
+
+            // Owned parts but nothing fitted: pick the best owned model per section.
+            for (int i = 0; i < SectionCount; i++)
+            {
+                if (!string.IsNullOrEmpty(equippedId[i])) continue;
+                UpgradeItem best = null;
+                for (int c = 0; c < Catalogue.Length; c++)
+                {
+                    UpgradeItem item = Catalogue[c];
+                    if ((int)item.section != i || !owned.Contains(item.id)) continue;
+                    if (best == null || item.Price > best.Price) best = item;
+                }
+                if (best != null) FitInternal(best);
+            }
+        }
+
+        static void ParseEquippedCsv(string csv)
+        {
+            Array.Clear(equippedId, 0, equippedId.Length);
+            Array.Clear(equippedUnits, 0, equippedUnits.Length);
+            if (string.IsNullOrEmpty(csv)) return;
+
+            string[] entries = csv.Split(',');
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string entry = entries[i] != null ? entries[i].Trim() : "";
+                if (entry.Length == 0) continue;
+                int split = entry.LastIndexOf(':');
+                string id = split > 0 ? entry.Substring(0, split).Trim() : entry;
+                int units = 1;
+                if (split > 0)
+                {
+                    int.TryParse(entry.Substring(split + 1).Trim(), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out units);
+                }
+                UpgradeItem item = Find(id);
+                if (item == null) continue;
+                int idx = SectionIndex(item.section);
+                if (idx < 0) continue;
+                equippedId[idx] = item.id;
+                equippedUnits[idx] = Mathf.Clamp(units, 1, IsPairable(item.section) ? MaxPairCount : 1);
+            }
+        }
+
+        static void SaveEquipped()
+        {
+            PlayerPrefs.SetString(EquippedCsvKey, ExportEquippedCsv());
+            for (int i = 0; i < SectionCount; i++)
+            {
+                string key = EquipKeyPrefix + ((UpgradeSection)i).ToString();
+                if (string.IsNullOrEmpty(equippedId[i])) PlayerPrefs.DeleteKey(key);
+                else PlayerPrefs.SetString(key, equippedId[i] + ":" + equippedUnits[i].ToString(CultureInfo.InvariantCulture));
+            }
+            PlayerPrefs.Save();
         }
 
         public static UpgradeItem Find(string id)
@@ -173,12 +301,136 @@ namespace CassPrototype
             return !string.IsNullOrEmpty(id) && owned.Contains(id);
         }
 
+        public static bool IsEquipped(string id)
+        {
+            EnsureLoaded();
+            UpgradeItem item = Find(id);
+            if (item == null) return false;
+            int idx = SectionIndex(item.section);
+            return idx >= 0 && equippedId[idx] == id;
+        }
+
+        public static string EquippedId(UpgradeSection section)
+        {
+            EnsureLoaded();
+            int idx = SectionIndex(section);
+            return idx >= 0 ? equippedId[idx] : null;
+        }
+
+        public static int EquippedCount(UpgradeSection section)
+        {
+            EnsureLoaded();
+            int idx = SectionIndex(section);
+            if (idx < 0 || string.IsNullOrEmpty(equippedId[idx])) return 0;
+            return Mathf.Clamp(equippedUnits[idx], 1, IsPairable(section) ? MaxPairCount : 1);
+        }
+
+        public static int EquippedSlotCount
+        {
+            get
+            {
+                EnsureLoaded();
+                int n = 0;
+                for (int i = 0; i < SectionCount; i++)
+                    if (!string.IsNullOrEmpty(equippedId[i])) n++;
+                return n;
+            }
+        }
+
+        public static bool IsPairable(string id)
+        {
+            UpgradeItem item = Find(id);
+            return item != null && IsPairable(item.section);
+        }
+
+        // Reads a published build CSV ("id:units,...") without mutating local
+        // state. Used to decide whether a remote proxy shows the front hub motor.
+        public static bool CsvHasPair(string csv, UpgradeSection section)
+        {
+            if (string.IsNullOrEmpty(csv) || !IsPairable(section)) return false;
+            string[] entries = csv.Split(',');
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string entry = entries[i] != null ? entries[i].Trim() : "";
+                if (entry.Length == 0) continue;
+                int split = entry.LastIndexOf(':');
+                string id = split > 0 ? entry.Substring(0, split).Trim() : entry;
+                int units = 1;
+                if (split > 0)
+                {
+                    int.TryParse(entry.Substring(split + 1).Trim(), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out units);
+                }
+                UpgradeItem item = Find(id);
+                if (item == null || item.section != section) continue;
+                return units >= MaxPairCount;
+            }
+            return false;
+        }
+
+        // Fits an owned model. Motors/controllers default to the unit count the
+        // catalogue sells (VESC ships as a pair); batteries/brakes fit one.
+        public static bool Equip(string id)
+        {
+            EnsureLoaded();
+            UpgradeItem item = Find(id);
+            if (item == null || !owned.Contains(id)) return false;
+            bool changed = FitInternal(item);
+            if (!changed) return false;
+            SaveEquipped();
+            RebuildCache();
+            Changed?.Invoke();
+            return true;
+        }
+
+        public static bool Unequip(UpgradeSection section)
+        {
+            EnsureLoaded();
+            int idx = SectionIndex(section);
+            if (idx < 0 || string.IsNullOrEmpty(equippedId[idx])) return false;
+            equippedId[idx] = null;
+            equippedUnits[idx] = 0;
+            SaveEquipped();
+            RebuildCache();
+            Changed?.Invoke();
+            return true;
+        }
+
+        // Pair toggle used by the store: one unit -> two, two -> one.
+        public static bool SetEquippedCount(string id, int count)
+        {
+            EnsureLoaded();
+            UpgradeItem item = Find(id);
+            if (item == null || !owned.Contains(id)) return false;
+            int idx = SectionIndex(item.section);
+            if (idx < 0) return false;
+            if (!IsPairable(item.section)) count = 1;
+            count = Mathf.Clamp(count, 1, IsPairable(item.section) ? MaxPairCount : 1);
+            bool changed = equippedId[idx] != id || equippedUnits[idx] != count;
+            equippedId[idx] = id;
+            equippedUnits[idx] = count;
+            if (!changed) return false;
+            SaveEquipped();
+            RebuildCache();
+            Changed?.Invoke();
+            return true;
+        }
+
+        public static bool TogglePair(string id)
+        {
+            EnsureLoaded();
+            UpgradeItem item = Find(id);
+            if (item == null || !owned.Contains(id) || !IsPairable(item.section)) return false;
+            if (!IsEquipped(id)) return Equip(id);
+            return SetEquippedCount(id, EquippedCount(item.section) >= MaxPairCount ? 1 : MaxPairCount);
+        }
+
         public static int OwnedCount
         {
             get { EnsureLoaded(); return owned.Count; }
         }
 
-        // Stacked buffs as fractions: 0.15 == +15%.
+        // Stacked buffs from the fitted build as fractions: 0.15 == +15%.
         public static float AccelerationBonus { get { EnsureLoaded(); return cachedAccel; } }
         public static float SpeedBonus { get { EnsureLoaded(); return cachedSpeed; } }
         public static float BrakeBonus { get { EnsureLoaded(); return cachedBrake; } }
@@ -228,7 +480,7 @@ namespace CassPrototype
             }
             if (owned.Contains(id))
             {
-                message = item.name + " ALREADY FITTED";
+                message = item.name + " ALREADY OWNED";
                 return PurchaseResult.ALREADY_OWNED;
             }
             if (wallet == null)
@@ -248,15 +500,18 @@ namespace CassPrototype
             return PurchaseResult.BOUGHT;
         }
 
-        // Grants a part without charging (cloud restore, smoke tests).
+        // Grants a part without charging (cloud restore, owner grant, smoke tests).
+        // A granted part is fitted immediately, replacing the section's old model.
         public static bool Grant(string id)
         {
             EnsureLoaded();
-            if (Find(id) == null) return false;
+            UpgradeItem item = Find(id);
+            if (item == null) return false;
             bool added = owned.Add(id);
             PlayerPrefs.SetInt(KeyPrefix + id, 1);
             PlayerPrefs.SetString(OwnedCsvKey, ExportOwnedCsv());
-            PlayerPrefs.Save();
+            FitInternal(item);
+            SaveEquipped();
             RebuildCache();
             if (added) Changed?.Invoke();
             return added;
@@ -268,8 +523,13 @@ namespace CassPrototype
             for (int i = 0; i < Catalogue.Length; i++)
                 PlayerPrefs.DeleteKey(KeyPrefix + Catalogue[i].id);
             PlayerPrefs.DeleteKey(OwnedCsvKey);
+            PlayerPrefs.DeleteKey(EquippedCsvKey);
+            for (int i = 0; i < SectionCount; i++)
+                PlayerPrefs.DeleteKey(EquipKeyPrefix + ((UpgradeSection)i).ToString());
             PlayerPrefs.Save();
             owned.Clear();
+            Array.Clear(equippedId, 0, equippedId.Length);
+            Array.Clear(equippedUnits, 0, equippedUnits.Length);
             RebuildCache();
             Changed?.Invoke();
         }
@@ -283,12 +543,26 @@ namespace CassPrototype
             return string.Join(",", ids.ToArray());
         }
 
+        // Fitted build as "id:units,id:units" in catalogue section order.
+        public static string ExportEquippedCsv()
+        {
+            EnsureLoaded();
+            List<string> entries = new List<string>();
+            for (int i = 0; i < SectionCount; i++)
+            {
+                if (string.IsNullOrEmpty(equippedId[i])) continue;
+                entries.Add(equippedId[i] + ":" + equippedUnits[i].ToString(CultureInfo.InvariantCulture));
+            }
+            return string.Join(",", entries.ToArray());
+        }
+
         // Restores an owned list from PlayFab. Unknown ids are ignored so an older
         // client cannot crash on a part id it does not know about.
         public static bool ImportOwnedCsv(string csv)
         {
             EnsureLoaded();
             if (csv == null) return false;
+            bool hadEquippedSave = PlayerPrefs.HasKey(EquippedCsvKey);
             bool changed = false;
             string[] parts = csv.Split(',');
             for (int i = 0; i < parts.Length; i++)
@@ -301,7 +575,25 @@ namespace CassPrototype
             PlayerPrefs.SetString(OwnedCsvKey, ExportOwnedCsv());
             for (int i = 0; i < Catalogue.Length; i++)
                 if (owned.Contains(Catalogue[i].id)) PlayerPrefs.SetInt(KeyPrefix + Catalogue[i].id, 1);
+            EnsureEquippedValid(!hadEquippedSave);
+            SaveEquipped();
             PlayerPrefs.Save();
+            RebuildCache();
+            Changed?.Invoke();
+            return true;
+        }
+
+        // Restores the fitted build from PlayFab. Only owned parts can be fitted;
+        // anything else is dropped so a stale cloud row cannot fake a build.
+        public static bool ImportEquippedCsv(string csv)
+        {
+            EnsureLoaded();
+            if (csv == null) return false;
+            string before = ExportEquippedCsv();
+            ParseEquippedCsv(csv);
+            EnsureEquippedValid(false);
+            if (before == ExportEquippedCsv()) return false;
+            SaveEquipped();
             RebuildCache();
             Changed?.Invoke();
             return true;
