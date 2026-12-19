@@ -207,6 +207,8 @@ namespace CassPrototype.EditorTools
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
             GameSettings.SfxVolume = GameSettings.DEFAULT_SFX_VOLUME;
             GameSettings.UpdateLogVisible = true;
+            GameSettings.NpcCars = NpcCarMode.OFF;
+            GameSettings.NpcCarCollisions = true;
             HudCustomiser.DeleteAllPrefs();
             HudCustomiser.ReloadFromStorage();
             police = Object.FindFirstObjectByType<PoliceManager>();
@@ -969,10 +971,18 @@ namespace CassPrototype.EditorTools
             Check(lc.dayGroup.activeSelf && !lc.nightGroup.activeSelf && !lc.winterGroup.activeSelf, "DAY toggles SkyLight group");
             Light daySun = lc.dayGroup.GetComponentInChildren<Light>(true);
             Check(RenderSettings.sun == daySun, "DAY uses its own directional sun=" + (RenderSettings.sun != null ? RenderSettings.sun.name : "null"));
-            Check(Vector3.Distance(lc.transform.position, new Vector3(48f, -3.838f, -1.5457f)) < 0.001f &&
-                  Vector3.Distance(lc.transform.localScale, Vector3.one * 1.6364f) < 0.001f &&
+            Check(Vector3.Distance(lc.transform.position, LightingController.AuthoredSkyboxPosition) < 0.001f &&
+                  Vector3.Distance(lc.transform.localScale, LightingController.AuthoredSkyboxScale) < 0.001f &&
                   Quaternion.Angle(lc.transform.rotation, Quaternion.identity) < 0.01f,
-                "skybox keeps the authored transform pos=" + lc.transform.position.ToString("0.####") + " scale=" + lc.transform.localScale.ToString("0.####"));
+                "skybox pinned to rescaled authored transform pos=" + lc.transform.position.ToString("0.####") + " scale=" + lc.transform.localScale.ToString("0.####"));
+            Transform snowT = null;
+            foreach (Transform t in lc.winterGroup.GetComponentsInChildren<Transform>(true))
+                if (t != null && t.name == "Snow") { snowT = t; break; }
+            Check(snowT != null && snowT.lossyScale.x >= (CassWorldLayout.GroundXMax - CassWorldLayout.GroundXMin) - 0.5f &&
+                  snowT.lossyScale.z >= (CassWorldLayout.GroundZMax - CassWorldLayout.GroundZMin) - 0.5f && snowT.lossyScale.y > 0.05f,
+                "winter snow slab stretched to cover the expanded ground lossy=" + (snowT != null ? snowT.lossyScale.ToString("0") : "missing"));
+            Check(themeCam != null && themeCam.farClipPlane >= LightingController.AuthoredCameraFarClip,
+                "camera far clip raised for the bigger map far=" + (themeCam != null ? themeCam.farClipPlane.ToString("0") : "missing"));
 
             // ---- pause menu + slider labels ----
             Transform pausePanelT = pause.menuRoot.transform.Find("PANEL");
@@ -1021,8 +1031,55 @@ namespace CassPrototype.EditorTools
                 Check(pause.playFabIdText != null && pause.playFabIdText == accountIdT && accountLabelT != null &&
                       accountLabelT.text == "PLAYFAB ID" && accountIdT.text.StartsWith("PLAYFAB ID:") &&
                       accountRt != null && accountRt.anchoredPosition.y <= -460f &&
-                      accountRt.anchoredPosition.y - accountRt.sizeDelta.y >= -614f,
+                      accountRt.anchoredPosition.y - accountRt.sizeDelta.y >= -714f,
                     "SETTINGS footer shows the PlayFab ID at the bottom of the panel text='" + (accountIdT != null ? accountIdT.text : "missing") + "'");
+
+                // ---- SETTINGS: NPC CARS block below POLICE, left of the volumes ----
+                RectTransform npcLabelRt = settingsBodyT.Find("NPC_CARS_LABEL") as RectTransform;
+                RectTransform npcValueRt = settingsBodyT.Find("NPC_CARS_VALUE") as RectTransform;
+                RectTransform npcOffRt = settingsBodyT.Find("BTN_NPC_OFF") as RectTransform;
+                RectTransform npcPerfRt = settingsBodyT.Find("BTN_NPC_PERFORMANCE") as RectTransform;
+                RectTransform npcNormalRt = settingsBodyT.Find("BTN_NPC_NORMAL") as RectTransform;
+                RectTransform npcBusyRt = settingsBodyT.Find("BTN_NPC_BUSY") as RectTransform;
+                RectTransform npcCollRt = settingsBodyT.Find("BTN_NPC_COLLISIONS") as RectTransform;
+                Check(npcLabelRt != null && npcValueRt != null && npcOffRt != null && npcPerfRt != null &&
+                      npcNormalRt != null && npcBusyRt != null && npcCollRt != null &&
+                      Mathf.Abs(npcLabelRt.anchoredPosition.y + 458f) < 0.5f &&
+                      Mathf.Abs(npcOffRt.anchoredPosition.y + 492f) < 0.5f && Mathf.Abs(npcPerfRt.anchoredPosition.y + 492f) < 0.5f &&
+                      Mathf.Abs(npcNormalRt.anchoredPosition.y + 540f) < 0.5f && Mathf.Abs(npcBusyRt.anchoredPosition.y + 540f) < 0.5f &&
+                      Mathf.Abs(npcCollRt.anchoredPosition.y + 588f) < 0.5f &&
+                      npcLabelRt.anchoredPosition.x >= 420f && npcCollRt.anchoredPosition.x >= 420f &&
+                      pause.npcOffButton != null && pause.npcPerformanceButton != null && pause.npcNormalButton != null &&
+                      pause.npcBusyButton != null && pause.npcCollisionsButton != null &&
+                      pause.npcCarsValueText != null && pause.npcCollisionsLabel != null,
+                    "SETTINGS NPC CARS section wired with OFF / PERFORMANCE / NORMAL / BUSY + collisions toggle");
+                if (pause.npcOffButton != null && pause.npcPerformanceButton != null && pause.npcNormalButton != null &&
+                    pause.npcBusyButton != null && pause.npcCollisionsButton != null)
+                {
+                    pause.npcPerformanceButton.onClick.Invoke();
+                    Check(GameSettings.NpcCars == NpcCarMode.PERFORMANCE && pause.npcCarsValueText.text == "PERFORMANCE" &&
+                          PlayerPrefs.GetInt(GameSettings.KEY_NPC_CARS, -1) == (int)NpcCarMode.PERFORMANCE,
+                        "NPC CARS PERFORMANCE button sets mode + label=" + pause.npcCarsValueText.text);
+                    pause.npcBusyButton.onClick.Invoke();
+                    Check(GameSettings.NpcCars == NpcCarMode.BUSY && pause.npcCarsValueText.text == "BUSY" &&
+                          GameSettings.NpcCarCount(GameSettings.NpcCars) == GameSettings.NPC_CARS_BUSY,
+                        "NPC CARS BUSY button sets mode + label=" + pause.npcCarsValueText.text);
+                    pause.npcOffButton.onClick.Invoke();
+                    Check(GameSettings.NpcCars == NpcCarMode.OFF && pause.npcCarsValueText.text == "OFF" &&
+                          GameSettings.NpcCarCount(GameSettings.NpcCars) == 0,
+                        "NPC CARS OFF button sets mode + label=" + pause.npcCarsValueText.text);
+                    pause.npcNormalButton.onClick.Invoke();
+                    Check(GameSettings.NpcCars == NpcCarMode.NORMAL && pause.npcCarsValueText.text == "NORMAL" &&
+                          GameSettings.NpcCarCount(GameSettings.NpcCars) == GameSettings.NPC_CARS_NORMAL,
+                        "NPC CARS NORMAL button sets mode + label=" + pause.npcCarsValueText.text);
+                    pause.npcCollisionsButton.onClick.Invoke();
+                    Check(!GameSettings.NpcCarCollisions && pause.npcCollisionsLabel.text == "NPC COLLISIONS: OFF" &&
+                          PlayerPrefs.GetInt(GameSettings.KEY_NPC_COLLISIONS, -1) == 0,
+                        "NPC COLLISIONS button toggles off + label=" + pause.npcCollisionsLabel.text);
+                    pause.npcCollisionsButton.onClick.Invoke();
+                    Check(GameSettings.NpcCarCollisions && pause.npcCollisionsLabel.text == "NPC COLLISIONS: ON",
+                        "NPC COLLISIONS button toggles back on + label=" + pause.npcCollisionsLabel.text);
+                }
                 string footerOldPf = PlayerPrefs.GetString(CassNetwork.PlayFabIdPrefKey, "");
                 string footerOldCustom = PlayerPrefs.GetString(CassNetwork.CustomIdPrefKey, "");
                 net.ApplyLoginResult(new LoginResult { PlayFabId = "PF_FOOTER_TEST", NewlyCreated = false });
@@ -1141,7 +1198,7 @@ namespace CassPrototype.EditorTools
                 "update log lists updates + Coming Soon with SURRON'S / PITBIKES / MORE E-SCOOTERS");
             Check(sidebarRt != null && pausePanelCheck != null &&
                   Mathf.Approximately(sidebarRt.sizeDelta.x, 252f) && Mathf.Approximately(sidebarRt.sizeDelta.y, 880f) &&
-                  Mathf.Approximately(pausePanelCheck.sizeDelta.x, 1360f) && Mathf.Approximately(pausePanelCheck.sizeDelta.y, 880f) &&
+                  Mathf.Approximately(pausePanelCheck.sizeDelta.x, 1360f) && Mathf.Approximately(pausePanelCheck.sizeDelta.y, 980f) &&
                   1920f + sidebarRt.anchoredPosition.x - sidebarRt.sizeDelta.x >= 1920f * 0.5f + pausePanelCheck.sizeDelta.x * 0.5f,
                 "pause sidebar sits beside the main panel (no overlap) sidebarLeft=" +
                 (sidebarRt != null ? (1920f + sidebarRt.anchoredPosition.x - sidebarRt.sizeDelta.x).ToString("0") : "?") +
@@ -1326,6 +1383,8 @@ namespace CassPrototype.EditorTools
             GameSettings.ScooterVolume = 0.55f;
             GameSettings.SfxVolume = 0.75f;
             GameSettings.UpdateLogVisible = false;
+            GameSettings.NpcCars = NpcCarMode.BUSY;
+            GameSettings.NpcCarCollisions = false;
             PlayerPrefs.Save();
             Check(PlayerPrefs.GetInt(GameSettings.KEY_THEME, -1) == (int)TimeTheme.NIGHT &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SPEED, -1f), 120f) &&
@@ -1339,7 +1398,9 @@ namespace CassPrototype.EditorTools
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_AMBIENCE, -1f), 0.45f) &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SCOOTER, -1f), 0.55f) &&
                   Mathf.Approximately(PlayerPrefs.GetFloat(GameSettings.KEY_SFX, -1f), 0.75f) &&
-                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 0,
+                  PlayerPrefs.GetInt(GameSettings.KEY_UPDATE_LOG, -1) == 0 &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_NPC_CARS, -1) == (int)NpcCarMode.BUSY &&
+                  PlayerPrefs.GetInt(GameSettings.KEY_NPC_COLLISIONS, -1) == 0,
                 "every player setting persists to PlayerPrefs");
             System.Action<string, object> clobberStatic = (fieldName, val) =>
                 typeof(GameSettings).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, val);
@@ -1356,6 +1417,8 @@ namespace CassPrototype.EditorTools
             clobberStatic("s_ScooterVolume", 0.70f);
             clobberStatic("s_SfxVolume", 0.80f);
             clobberStatic("s_UpdateLogVisible", true);
+            clobberStatic("s_NpcCarMode", NpcCarMode.OFF);
+            clobberStatic("s_NpcCarCollisions", true);
             GameSettings.ReloadFromStorage();
             pause.RefreshAll();
             Check(GameSettings.Theme == TimeTheme.NIGHT && Mathf.Approximately(GameSettings.MaxSpeedKmh, 120f) &&
@@ -1364,12 +1427,14 @@ namespace CassPrototype.EditorTools
                   Mathf.Approximately(GameSettings.FieldOfView, 105f) && Mathf.Approximately(GameSettings.StretchRes, 60f) &&
                   Mathf.Approximately(GameSettings.MasterVolume, 0.65f) && Mathf.Approximately(GameSettings.AmbienceVolume, 0.45f) &&
                   Mathf.Approximately(GameSettings.ScooterVolume, 0.55f) && Mathf.Approximately(GameSettings.SfxVolume, 0.75f) &&
-                  !GameSettings.UpdateLogVisible,
+                  !GameSettings.UpdateLogVisible && GameSettings.NpcCars == NpcCarMode.BUSY && !GameSettings.NpcCarCollisions,
                 "ReloadFromStorage restores every saved player setting");
             Check(pause.policeModeText.text == "HARD" && pause.heightValueText.text == "1.70 M" &&
                   pause.fieldOfViewValueText.text == "105" && pause.stretchValueText.text == "60%" &&
                   pause.masterValueText.text == "65%" && pause.ambienceValueText.text == "45%" &&
                   pause.scooterValueText.text == "55%" && pause.sfxValueText.text == "75%" &&
+                  pause.npcCarsValueText != null && pause.npcCarsValueText.text == "BUSY" &&
+                  pause.npcCollisionsLabel != null && pause.npcCollisionsLabel.text == "NPC COLLISIONS: OFF" &&
                   !pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "SHOW" &&
                   Mathf.Approximately(pause.speedSlider.value, 120f) && Mathf.Approximately(pause.accelSlider.value, 55f) &&
                   Mathf.Approximately(pause.brakeSlider.value, 30f) && Mathf.Approximately(pause.heightSlider.value, 1.70f) &&
@@ -1390,8 +1455,11 @@ namespace CassPrototype.EditorTools
             GameSettings.ScooterVolume = GameSettings.DEFAULT_SCOOTER_VOLUME;
             GameSettings.SfxVolume = GameSettings.DEFAULT_SFX_VOLUME;
             GameSettings.UpdateLogVisible = true;
+            GameSettings.NpcCars = GameSettings.DEFAULT_NPC_CARS;
+            GameSettings.NpcCarCollisions = true;
             pause.RefreshAll();
-            Check(pause.policeModeText.text == "OFF" && pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE",
+            Check(pause.policeModeText.text == "OFF" && pause.updateLogBody.activeSelf && pause.updateLogToggleLabel.text == "HIDE" &&
+                  pause.npcCarsValueText.text == "NORMAL" && pause.npcCollisionsLabel.text == "NPC COLLISIONS: ON",
                 "settings baseline restored after save/restore test");
 
             // ---- networking: configured PlayFab + Photon ids kept, offline placeholder path for UI ----
@@ -3145,7 +3213,7 @@ namespace CassPrototype.EditorTools
                 // Expanded map: extents cover the ground slab, river shows blue, highway curve is asphalt.
                 Check(Mathf.Approximately(mini.worldMinX, CassWorldLayout.GroundXMin) && Mathf.Approximately(mini.worldMaxX, CassWorldLayout.GroundXMax) &&
                       Mathf.Approximately(mini.worldMinZ, CassWorldLayout.GroundZMin) && Mathf.Approximately(mini.worldMaxZ, CassWorldLayout.GroundZMax) &&
-                      mini.texWidth == 575 && mini.texHeight == 259,
+                      mini.texWidth == 720 && mini.texHeight == 406,
                     "MINIMAP extents match expanded world tex=" + mini.texWidth + "x" + mini.texHeight);
                 Color32 riverCol = Texel(mini.MapTexture, mini.WorldToTexture(213f, 0f));
                 Check(riverCol.b > riverCol.r + 40 && riverCol.b > 90, "MINIMAP draws the river east of the grid riverPx=" + riverCol);
@@ -3257,9 +3325,9 @@ namespace CassPrototype.EditorTools
                 float expectRoadD = CassWorldLayout.RoadZ[roadRows - 1] - CassWorldLayout.RoadZ[0] + CassWorldLayout.RoadHalf * 2f;
                 Bounds roadBounds = roadsMf.sharedMesh.bounds;
                 Check(Mathf.Approximately(CassWorldLayout.RoadHalf, 6f) &&
-                      roadBounds.size.x > expectRoadW - 0.5f && roadBounds.size.z > expectRoadD - 0.5f &&
-                      roadBounds.size.x < expectRoadW + 0.5f && roadBounds.size.z < expectRoadD + 0.5f,
-                    "ROADS widened to half-width " + CassWorldLayout.RoadHalf + " m bounds=" + roadBounds.size.ToString("0.0") +
+                      roadBounds.size.x >= expectRoadW - 0.5f && roadBounds.size.x <= expectRoadW + 40f &&
+                      Mathf.Abs(roadBounds.size.z - expectRoadD) < 0.5f,
+                    "ROADS widened to half-width " + CassWorldLayout.RoadHalf + " m (plus parkway) bounds=" + roadBounds.size.ToString("0.0") +
                     " expect=" + expectRoadW.ToString("0.0") + "x" + expectRoadD.ToString("0.0"));
                 RaycastHit wideRoadHit;
                 bool hitWideRoad = Physics.Raycast(new Vector3(7.5f, 2f, -30f), Vector3.down, out wideRoadHit, 6f, ~0, QueryTriggerInteraction.Ignore);
@@ -3289,26 +3357,27 @@ namespace CassPrototype.EditorTools
 
                 // ---- map expansion: west -198 / south -210 roads, grown ground + outer rows ----
                 float groundY = ClassGroundY(mapT);
-                Check(CassWorldLayout.RoadX.Length == 9 && CassWorldLayout.RoadZ.Length == 10 &&
-                      Mathf.Approximately(CassWorldLayout.RoadX[0], -198f) && Mathf.Approximately(CassWorldLayout.RoadX[1], -158f) &&
-                      Mathf.Approximately(CassWorldLayout.RoadX[5], 2f) && Mathf.Approximately(CassWorldLayout.RoadX[8], 122f) &&
-                      Mathf.Approximately(CassWorldLayout.RoadZ[0], -210f) && Mathf.Approximately(CassWorldLayout.RoadZ[1], -170f) &&
-                      Mathf.Approximately(CassWorldLayout.RoadZ[5], -10f) && Mathf.Approximately(CassWorldLayout.RoadZ[9], 140f) &&
+                Check(CassWorldLayout.RoadX.Length == 14 && CassWorldLayout.RoadZ.Length == 16 &&
+                      Mathf.Approximately(CassWorldLayout.RoadX[0], -398f) && Mathf.Approximately(CassWorldLayout.RoadX[1], -358f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadX[10], 2f) && Mathf.Approximately(CassWorldLayout.RoadX[13], 122f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadZ[0], -370f) && Mathf.Approximately(CassWorldLayout.RoadZ[1], -330f) &&
+                      Mathf.Approximately(CassWorldLayout.RoadZ[9], -10f) && Mathf.Approximately(CassWorldLayout.RoadZ[15], 220f) &&
                       Mathf.Approximately(CassWorldLayout.SpawnJunctionX, 2f) && Mathf.Approximately(CassWorldLayout.SpawnJunctionZ, -10f),
-                    "road grid expanded west (-198) + south (-210) with the spawn junction still at (2, -10)");
-                Check(Mathf.Approximately(CassWorldLayout.GridXMin, -204f) && Mathf.Approximately(CassWorldLayout.GridXMax, 128f) &&
-                      Mathf.Approximately(CassWorldLayout.GridZMin, -216f) && Mathf.Approximately(CassWorldLayout.GridZMax, 146f) &&
-                      Mathf.Approximately(CassWorldLayout.GroundXMin, -252f) && Mathf.Approximately(CassWorldLayout.GroundZMin, -264f),
-                    "grid + ground extents follow the new roads grid=" + CassWorldLayout.GridXMin + ".." + CassWorldLayout.GridXMax +
+                    "road grid at GTA scale 14x16 with the spawn junction still at (2, -10)");
+                Check(Mathf.Approximately(CassWorldLayout.GridXMin, -404f) && Mathf.Approximately(CassWorldLayout.GridXMax, 128f) &&
+                      Mathf.Approximately(CassWorldLayout.GridZMin, -376f) && Mathf.Approximately(CassWorldLayout.GridZMax, 226f) &&
+                      Mathf.Approximately(CassWorldLayout.GroundXMin, -460f) && Mathf.Approximately(CassWorldLayout.GroundXMax, 720f) &&
+                      Mathf.Approximately(CassWorldLayout.GroundZMin, -400f) && Mathf.Approximately(CassWorldLayout.GroundZMax, 266f),
+                    "grid + ground extents follow the expanded roads grid=" + CassWorldLayout.GridXMin + ".." + CassWorldLayout.GridXMax +
                     " x " + CassWorldLayout.GridZMin + ".." + CassWorldLayout.GridZMax);
-                Check(Mathf.Abs(roadsMf.sharedMesh.bounds.size.x - 332f) < 0.6f &&
-                      Mathf.Abs(roadsMf.sharedMesh.bounds.size.z - 362f) < 0.6f,
-                    "ROADS mesh bounds cover 332 x 362 m bounds=" + roadsMf.sharedMesh.bounds.size.ToString("0.0"));
-                Check(hb.size.x > 480f && hb.size.z > 360f,
+                Check(roadBounds.size.x >= expectRoadW - 0.5f && roadBounds.size.x <= expectRoadW + 40f &&
+                      Mathf.Abs(roadBounds.size.z - expectRoadD) < 0.6f,
+                    "ROADS mesh bounds cover grid + curved parkway bounds=" + roadBounds.size.ToString("0.0"));
+                Check(hb.size.x > 600f && hb.size.z > 500f,
                     "HOUSES outer rows grew with the grid bounds=" + hb.size.ToString("0"));
                 Transform groundCube = mapT.Find("Cube");
-                Check(groundCube != null && Mathf.Abs(groundCube.localScale.x - 972f) < 0.5f &&
-                      Mathf.Abs(groundCube.localScale.z - 459f) < 0.5f,
+                Check(groundCube != null && Mathf.Abs(groundCube.localScale.x - 1180f) < 0.5f &&
+                      Mathf.Abs(groundCube.localScale.z - 666f) < 0.5f,
                     "ground slab resized for the expanded map scale=" + (groundCube != null ? groundCube.localScale.ToString("0") : "missing"));
                 RaycastHit newRoadHit;
                 bool hitNewRoad = Physics.Raycast(new Vector3(-118f, 5f, -130f), Vector3.down, out newRoadHit, 20f, ~0, QueryTriggerInteraction.Ignore);
@@ -3332,9 +3401,9 @@ namespace CassPrototype.EditorTools
                 MeshRenderer propsMr = tProps != null ? tProps.GetComponent<MeshRenderer>() : null;
                 MeshCollider propsMc = tProps != null ? tProps.GetComponent<MeshCollider>() : null;
                 bool propsBuilt = propsMf != null && propsMf.sharedMesh != null && propsMr != null && propsMc != null;
-                Check(propsBuilt && propsMf.sharedMesh.vertexCount > 10000 && propsMr.sharedMaterials.Length == 9 &&
+                Check(propsBuilt && propsMf.sharedMesh.vertexCount > 10000 && propsMr.sharedMaterials.Length == 18 &&
                       propsMc.sharedMesh == propsMf.sharedMesh,
-                    "PROPS mesh + 9 materials + MeshCollider built verts=" + (propsBuilt ? propsMf.sharedMesh.vertexCount : 0) +
+                    "PROPS mesh + 18 materials + MeshCollider built verts=" + (propsBuilt ? propsMf.sharedMesh.vertexCount : 0) +
                     " mats=" + (propsMr != null ? propsMr.sharedMaterials.Length : 0));
                 if (propsBuilt)
                 {
@@ -3342,10 +3411,10 @@ namespace CassPrototype.EditorTools
                     for (int i = 0; i < propsMr.sharedMaterials.Length; i++)
                         if (propsMr.sharedMaterials[i] != null && propsMr.sharedMaterials[i].name.StartsWith("ENV_PROP_")) propMatsOk++;
                     Bounds pb = propsMf.sharedMesh.bounds;
-                    Check(propMatsOk == 9 && pb.size.x > 330f && pb.size.z > 360f && pb.min.x < -200f && pb.max.x > 130f &&
-                          pb.min.z < -210f && pb.max.z > 140f && pb.size.y > 4f,
+                    Check(propMatsOk == 18 && pb.size.x > 520f && pb.size.z > 590f && pb.min.x < -390f && pb.max.x > 120f &&
+                          pb.min.z < -365f && pb.max.z > 215f && pb.size.y > 4f,
                         "PROPS span the expanded map with ENV_PROP_ materials bounds=" + pb.size.ToString("0") +
-                        " mats=" + propMatsOk + "/9");
+                        " min=" + pb.min.ToString("0") + " max=" + pb.max.ToString("0") + " mats=" + propMatsOk + "/18");
 
                     // No street furniture or parked cars inside the spawn house/garage lot.
                     Vector3[] pv = propsMf.sharedMesh.vertices;
@@ -3363,10 +3432,62 @@ namespace CassPrototype.EditorTools
                     // A street light stands on the new west road's kerb and has a solid pole collider.
                     float lampX = CassWorldLayout.RoadX[0] - CassWorldLayout.RoadHalf - 1.05f;
                     RaycastHit lampHit;
-                    bool hitLamp = Physics.Raycast(new Vector3(lampX - 2.5f, groundY + 2.2f, -194f), Vector3.right,
+                    float lampZ = CassWorldLayout.RoadZ[0] + 16f;
+                    bool hitLamp = Physics.Raycast(new Vector3(lampX - 2.5f, groundY + 2.2f, lampZ), Vector3.right,
                         out lampHit, 5f, ~0, QueryTriggerInteraction.Ignore);
                     Check(hitLamp && lampHit.collider.gameObject.name == "PROPS",
-                        "new west road has a street-light pole collider near z=-194 hit=" + (hitLamp ? lampHit.collider.name : "none"));
+                        "new west road has a street-light pole collider near z=" + lampZ.ToString("0") + " hit=" + (hitLamp ? lampHit.collider.name : "none"));
+
+                    // ---- curved parkway: asphalt ribbon bends west of the grid and is drivable ----
+                    List<CassWorldLayout.HighwayPoint> pkPts = CassWorldLayout.SampleParkway();
+                    CassWorldLayout.HighwayPoint pkMid = pkPts[pkPts.Count / 2];
+                    RaycastHit pkHit;
+                    bool hitPk = Physics.Raycast(new Vector3(pkMid.Pos.x, groundY + 4f, pkMid.Pos.y), Vector3.down, out pkHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitPk && pkHit.collider.gameObject.name == "ROADS" &&
+                          Mathf.Abs(pkHit.point.y - (groundY + CassWorldLayout.RoadLift)) < 0.06f && pkMid.Pos.x < -410f,
+                        "curved parkway ribbon is ROADS asphalt at (" + pkMid.Pos.x.ToString("0") + "," + pkMid.Pos.y.ToString("0") + ") hit=" +
+                        (hitPk ? pkHit.collider.name + " y=" + pkHit.point.y.ToString("0.000") : "none"));
+                    Check(CassWorldLayout.IsOldTownBlock(CassWorldLayout.RoadX[2] + 8f, CassWorldLayout.RoadX[3] - 8f, CassWorldLayout.RoadZ[4] + 8f, CassWorldLayout.RoadZ[5] - 8f) &&
+                          CassWorldLayout.IsIndustrialBlock(CassWorldLayout.RoadX[4] + 8f, CassWorldLayout.RoadX[5] - 8f, CassWorldLayout.RoadZ[1] + 8f, CassWorldLayout.RoadZ[2] - 8f) &&
+                          CassWorldLayout.IsDealershipBlock(CassWorldLayout.DealershipXMin, CassWorldLayout.DealershipXMax, CassWorldLayout.DealershipZMin, CassWorldLayout.DealershipZMax),
+                        "old town / industrial / dealership districts sit on their grid blocks");
+
+                    // ---- boarded-up dealership east of spawn: boards block the glazing, COMING SOON sign lit ----
+                    RaycastHit boardHit;
+                    bool hitBoard = Physics.Raycast(new Vector3(66f, groundY + 1.05f, 0f), Vector3.forward, out boardHit, 20f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitBoard && boardHit.collider.gameObject.name == "PROPS" && boardHit.point.z > 7.4f && boardHit.point.z < 8.2f,
+                        "dealership showroom boards block the front glazing hit=" + (hitBoard ? boardHit.collider.name + " z=" + boardHit.point.z.ToString("0.00") : "none"));
+                    int signLitVerts = 0;
+                    int[] lampTris = propsMf.sharedMesh.GetTriangles(1);
+                    Vector3[] propsVerts = propsMf.sharedMesh.vertices;
+                    Matrix4x4 propsM = tProps.localToWorldMatrix;
+                    for (int i = 0; i < lampTris.Length; i++)
+                    {
+                        Vector3 w = propsM.MultiplyPoint3x4(propsVerts[lampTris[i]]);
+                        if (w.x > 58f && w.x < 74f && w.z > 7.4f && w.z < 8.2f && w.y > groundY + 6.5f && w.y < groundY + 9.6f) signLitVerts++;
+                    }
+                    Check(signLitVerts > 100, "roof sign carries lit COMING SOON block letters verts=" + signLitVerts);
+
+                    // ---- vehicle materials + procedural env textures applied ----
+                    string[] propNames = new string[propsMr.sharedMaterials.Length];
+                    int carPaintMats = 0, texturedMats = 0;
+                    for (int i = 0; i < propsMr.sharedMaterials.Length; i++)
+                    {
+                        Material pm = propsMr.sharedMaterials[i];
+                        propNames[i] = pm != null ? pm.name : "";
+                        if (pm != null && pm.name.StartsWith("ENV_PROP_CAR") && pm.mainTexture != null) carPaintMats++;
+                        if (pm != null && pm.mainTexture != null) texturedMats++;
+                    }
+                    Check(carPaintMats >= 8 && texturedMats >= 16,
+                        "PROPS materials carry generated ENV textures carPaint=" + carPaintMats + " textured=" + texturedMats + "/" + propsMr.sharedMaterials.Length);
+                    Texture2D rubberA = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Materials/Cass/Map/Textures/env_rubber_a.png");
+                    Texture2D rubberN = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Materials/Cass/Map/Textures/env_rubber_n.png");
+                    Material tyreMatAsset = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Cass/Map/ENV_PROP_TYRE.mat");
+                    Check(rubberA != null && rubberN != null && tyreMatAsset != null && tyreMatAsset.mainTexture == rubberA && tyreMatAsset.GetTexture("_BumpMap") == rubberN,
+                        "rubber texture family generated and bound to ENV_PROP_TYRE");
+                    Check(propNames[0] == "ENV_PROP_METAL" && propNames[5] == "ENV_PROP_SIGN" && propNames[10] == "ENV_PROP_CHROME" &&
+                          propNames[11] == "ENV_PROP_CAR_WHITE" && propNames[17] == "ENV_PROP_CAR_ORANGE",
+                        "PROPS submesh material order keeps the 18-slot car atlas (metal, lamp, ..., orange at 17)");
                 }
 
                 // Street furniture is verified; parked cars sit in the road shoulders, so
@@ -3911,9 +4032,9 @@ namespace CassPrototype.EditorTools
                 if (bus != null)
                 {
                     bus.yaw = 90f; bus.role = PoliceRole.Patrol; bus.holdTimer = 0f;
-                    bus.currentNode = CassWorldLayout.NodeId(4, 5);
+                    bus.currentNode = CassWorldLayout.NodeId(9, 9);
                     bus.prevNode = bus.currentNode;
-                    bus.nextNode = CassWorldLayout.NodeId(5, 5);
+                    bus.nextNode = CassWorldLayout.NodeId(10, 9);
                     bus.transform.position = new Vector3(riderW.x - 12f, roadY, riderW.z);
                     bus.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
                     bus.targetPoint = new Vector3(42f, roadY, riderW.z);
@@ -3959,9 +4080,9 @@ namespace CassPrototype.EditorTools
                 if (bus2 != null)
                 {
                     bus2.yaw = 90f; bus2.role = PoliceRole.Patrol; bus2.holdTimer = 0f;
-                    bus2.currentNode = CassWorldLayout.NodeId(4, 5);
+                    bus2.currentNode = CassWorldLayout.NodeId(9, 9);
                     bus2.prevNode = bus2.currentNode;
-                    bus2.nextNode = CassWorldLayout.NodeId(5, 5);
+                    bus2.nextNode = CassWorldLayout.NodeId(10, 9);
                     bus2.transform.position = new Vector3(riderW2.x - 12f, roadY, riderW2.z);
                     bus2.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
                     bus2.targetPoint = new Vector3(42f, roadY, riderW2.z);
@@ -4197,6 +4318,81 @@ namespace CassPrototype.EditorTools
             Check(!net.IsOwner && !ownerUi.ownerButton.gameObject.activeSelf, "owner button hides again for a non-owner login");
             ownerUi.OpenPanel();
             Check(!ownerUi.PanelOpen && !OwnerMenuUI.AnyModalOpen, "non-owner login cannot open the owner panel");
+
+            // ---- NPC traffic: unique car pool, density presets, speeds, collisions toggle, pause ----
+            NpcTraffic traffic = Object.FindFirstObjectByType<NpcTraffic>();
+            Check(traffic != null && traffic.paintSourceMats != null && traffic.paintSourceMats.Length == NpcTraffic.PaintVariantCount &&
+                  traffic.StreetSpeedKmh == 40f && traffic.HighwaySpeedKmh == 80f,
+                "NPC_TRAFFIC wired with 9 project paint materials + 40/80 km/h speeds");
+            if (traffic != null)
+            {
+                MethodInfo trafficUpdate = typeof(NpcTraffic).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                GameSettings.NpcCars = NpcCarMode.OFF;
+                Check(traffic.ActiveCars == 0 && traffic.ActiveColliders == 0 && traffic.ActiveHighwayCars == 0,
+                    "NPC CARS OFF parks every car cars=" + traffic.ActiveCars);
+                GameSettings.NpcCars = NpcCarMode.PERFORMANCE;
+                Check(traffic.ActiveCars == 6 && traffic.ActiveColliders == 6 && traffic.ActiveHighwayCars == 2 &&
+                      traffic.UniqueModelsActive == 6 && traffic.UniquePaintsActive == 6,
+                    "NPC CARS PERFORMANCE runs 6 cars: 2 highway, all 6 bodies, 6 paints cars=" + traffic.ActiveCars);
+                GameSettings.NpcCars = NpcCarMode.NORMAL;
+                Check(traffic.ActiveCars == 14 && traffic.ActiveColliders == 14 && traffic.ActiveHighwayCars == 4 &&
+                      traffic.UniqueModelsActive == 6 && traffic.UniquePaintsActive == 9,
+                    "NPC CARS NORMAL runs 14 cars: 4 highway, all 6 bodies, all 9 paints cars=" + traffic.ActiveCars +
+                    " models=" + traffic.UniqueModelsActive + " paints=" + traffic.UniquePaintsActive);
+                GameSettings.NpcCars = NpcCarMode.BUSY;
+                Check(traffic.ActiveCars == 24 && traffic.ActiveColliders == 24 && traffic.ActiveHighwayCars == 6 &&
+                      traffic.UniqueModelsActive == 6 && traffic.UniquePaintsActive == 9,
+                    "NPC CARS BUSY runs 24 cars: 6 highway, all 6 bodies, all 9 paints cars=" + traffic.ActiveCars);
+                HashSet<string> pairs = new HashSet<string>();
+                for (int i = 0; i < traffic.ActiveCars; i++)
+                {
+                    string lbl = traffic.CarLabel(i);
+                    string[] parts = lbl.Split('/');
+                    if (parts.Length >= 2) pairs.Add(parts[0] + "/" + parts[1]);
+                }
+                Check(pairs.Count == 18, "BUSY pool spans 18 unique model/paint combinations unique=" + pairs.Count);
+
+                GameSettings.NpcCarCollisions = false;
+                Check(traffic.ActiveCars == 24 && traffic.ActiveColliders == 0 && !traffic.CarColliderEnabled(0),
+                    "NPC COLLISIONS OFF disables all 24 car colliders active=" + traffic.ActiveColliders);
+                GameSettings.NpcCarCollisions = true;
+                Check(traffic.ActiveColliders == 24 && traffic.CarColliderEnabled(0),
+                    "NPC COLLISIONS ON re-enables all 24 car colliders active=" + traffic.ActiveColliders);
+
+                int streetIdx = -1, hwyIdx = -1;
+                for (int i = 0; i < traffic.ActiveCars; i++)
+                {
+                    if (traffic.CarIsHighway(i)) { if (hwyIdx < 0) hwyIdx = i; }
+                    else if (streetIdx < 0) streetIdx = i;
+                }
+                Check(streetIdx >= 0 && hwyIdx >= 0, "traffic pool mixes street and highway cars street=" + streetIdx + " highway=" + hwyIdx);
+                if (streetIdx >= 0 && hwyIdx >= 0 && trafficUpdate != null)
+                {
+                    pause.SetPaused(false);
+                    Vector3 lastS = traffic.CarPosition(streetIdx), lastH = traffic.CarPosition(hwyIdx);
+                    float moveS = 0f, moveH = 0f;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        Invoke(trafficUpdate, traffic);
+                        Vector3 ns = traffic.CarPosition(streetIdx), nh = traffic.CarPosition(hwyIdx);
+                        moveS += Vector3.Distance(lastS, ns);
+                        moveH += Vector3.Distance(lastH, nh);
+                        lastS = ns; lastH = nh;
+                    }
+                    Check(moveS > 0.2f && moveH > 0.2f, "NPC street + highway cars advance while unpaused street=" + moveS.ToString("0.00") + "m highway=" + moveH.ToString("0.00") + "m");
+                    pause.SetPaused(true);
+                    Vector3 pauseS = traffic.CarPosition(streetIdx), pauseH = traffic.CarPosition(hwyIdx);
+                    for (int k = 0; k < 3; k++) Invoke(trafficUpdate, traffic);
+                    Check(Vector3.Distance(pauseS, traffic.CarPosition(streetIdx)) < 0.0001f &&
+                          Vector3.Distance(pauseH, traffic.CarPosition(hwyIdx)) < 0.0001f,
+                        "paused NPC traffic holds every car still");
+                    pause.SetPaused(false);
+                }
+                GameSettings.NpcCars = GameSettings.DEFAULT_NPC_CARS;
+                GameSettings.NpcCarCollisions = true;
+                Check(traffic.ActiveCars == GameSettings.NPC_CARS_NORMAL && traffic.ActiveColliders == GameSettings.NPC_CARS_NORMAL,
+                    "NPC traffic returns to default NORMAL preset");
+            }
 
             // Restore default settings after the run.
             GameSettings.MaxSpeedKmh = GameSettings.DEFAULT_SPEED_KMH;

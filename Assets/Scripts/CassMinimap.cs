@@ -19,8 +19,8 @@ namespace CassPrototype
         public Text footerText;
 
         [Header("MAP TEXTURE")]
-        public int texWidth = 575;    // matches the 910 x 410 world extent at ~0.63 px/m both axes
-        public int texHeight = 259;
+        public int texWidth = 720;   // matches the 1180 x 666 world extent at ~0.61 px/m both axes
+        public int texHeight = 406;
         public float refreshInterval = 0.08f;
         public float remoteTimeout = 5f;
 

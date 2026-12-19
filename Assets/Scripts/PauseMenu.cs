@@ -52,6 +52,20 @@ namespace CassPrototype
         public Image policeHardImage;
         public Text policeModeText;
 
+        [Header("SETTINGS: NPC CARS")]
+        public Button npcOffButton;
+        public Button npcPerformanceButton;
+        public Button npcNormalButton;
+        public Button npcBusyButton;
+        public Image npcOffImage;
+        public Image npcPerformanceImage;
+        public Image npcNormalImage;
+        public Image npcBusyImage;
+        public Text npcCarsValueText;
+        public Button npcCollisionsButton;
+        public Image npcCollisionsImage;
+        public Text npcCollisionsLabel;
+
         [Header("SETTINGS: PLAYER HEIGHT")]
         public Slider heightSlider;
         public Text heightValueText;
@@ -105,6 +119,8 @@ namespace CassPrototype
             HookClick(settingsTab); HookClick(controlsTab); HookClick(quitTab);
             HookClick(dayButton); HookClick(winterButton); HookClick(nightButton);
             HookClick(policeOffButton); HookClick(policeEasyButton); HookClick(policeMediumButton); HookClick(policeHardButton);
+            HookClick(npcOffButton); HookClick(npcPerformanceButton); HookClick(npcNormalButton); HookClick(npcBusyButton);
+            HookClick(npcCollisionsButton);
             HookClick(resumeButton); HookClick(quitButton);
             HookClick(guiCustomiseButton); HookClick(guiHideButton);
 
@@ -123,6 +139,12 @@ namespace CassPrototype
             if (policeEasyButton != null) policeEasyButton.onClick.AddListener(() => GameSettings.PoliceMode = PoliceMode.EASY);
             if (policeMediumButton != null) policeMediumButton.onClick.AddListener(() => GameSettings.PoliceMode = PoliceMode.MEDIUM);
             if (policeHardButton != null) policeHardButton.onClick.AddListener(() => GameSettings.PoliceMode = PoliceMode.HARD);
+
+            if (npcOffButton != null) npcOffButton.onClick.AddListener(() => GameSettings.NpcCars = NpcCarMode.OFF);
+            if (npcPerformanceButton != null) npcPerformanceButton.onClick.AddListener(() => GameSettings.NpcCars = NpcCarMode.PERFORMANCE);
+            if (npcNormalButton != null) npcNormalButton.onClick.AddListener(() => GameSettings.NpcCars = NpcCarMode.NORMAL);
+            if (npcBusyButton != null) npcBusyButton.onClick.AddListener(() => GameSettings.NpcCars = NpcCarMode.BUSY);
+            if (npcCollisionsButton != null) npcCollisionsButton.onClick.AddListener(() => GameSettings.NpcCarCollisions = !GameSettings.NpcCarCollisions);
 
             if (speedSlider != null)
             {
@@ -310,6 +332,7 @@ namespace CassPrototype
             RefreshSpeedLabel();
             RefreshDriveLabels();
             RefreshPoliceButtons();
+            RefreshNpcCarButtons();
             RefreshHeightLabel();
             RefreshViewLabels();
             RefreshVolumeLabels();
@@ -377,6 +400,20 @@ namespace CassPrototype
             if (policeMediumImage != null) policeMediumImage.color = m == PoliceMode.MEDIUM ? selectedColor : normalColor;
             if (policeHardImage != null) policeHardImage.color = m == PoliceMode.HARD ? selectedColor : normalColor;
             if (policeModeText != null) policeModeText.text = GameSettings.PoliceModeLabel(m);
+        }
+
+        void RefreshNpcCarButtons()
+        {
+            NpcCarMode m = GameSettings.NpcCars;
+            if (npcOffImage != null) npcOffImage.color = m == NpcCarMode.OFF ? selectedColor : normalColor;
+            if (npcPerformanceImage != null) npcPerformanceImage.color = m == NpcCarMode.PERFORMANCE ? selectedColor : normalColor;
+            if (npcNormalImage != null) npcNormalImage.color = m == NpcCarMode.NORMAL ? selectedColor : normalColor;
+            if (npcBusyImage != null) npcBusyImage.color = m == NpcCarMode.BUSY ? selectedColor : normalColor;
+            if (npcCarsValueText != null) npcCarsValueText.text = GameSettings.NpcCarModeLabel(m);
+            if (npcCollisionsLabel != null)
+                npcCollisionsLabel.text = "NPC COLLISIONS: " + (GameSettings.NpcCarCollisions ? "ON" : "OFF");
+            if (npcCollisionsImage != null)
+                npcCollisionsImage.color = GameSettings.NpcCarCollisions ? selectedColor : normalColor;
         }
 
         void RefreshHeightLabel()

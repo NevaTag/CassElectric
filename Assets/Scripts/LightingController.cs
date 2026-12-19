@@ -48,18 +48,48 @@ namespace CassPrototype
 
         Camera cam;
 
-        // The sky dome groups were authored by hand and the dome only frames the map
-        // when the LightingOptions root keeps this exact transform. Pinning it in code
-        // means a scene save, a rebuild or a stray drag in the editor can never shrink
-        // the sky back to unit scale.
-        public static readonly Vector3 AuthoredSkyboxPosition = new Vector3(48f, -3.838f, -1.5457f);
-        public static readonly Vector3 AuthoredSkyboxScale = new Vector3(1.6364f, 1.6364f, 1.6364f);
+        // The sky dome groups were authored by hand; the dome only frames the map
+        // when the LightingOptions root keeps this exact transform. Centred on the
+        // expanded ground slab and scaled up so the dome still clears the far edges
+        // of the GTA-scale town. Pinning it in code means a scene save, a rebuild
+        // or a stray drag in the editor can never shrink the sky back.
+        public static readonly Vector3 AuthoredSkyboxPosition = new Vector3(130f, -3.838f, -67f);
+        public static readonly Vector3 AuthoredSkyboxScale = new Vector3(2.8f, 2.8f, 2.8f);
+        public const float AuthoredCameraFarClip = 4000f;
 
         void Awake()
         {
             transform.localPosition = AuthoredSkyboxPosition;
             transform.localRotation = Quaternion.identity;
             transform.localScale = AuthoredSkyboxScale;
+            FitWinterSnow();
+            FitCameraClip();
+        }
+
+        // The authored Snow slab was sized for the old ground slab; stretch it to
+        // cover the expanded ground so winter still reads as snow everywhere.
+        void FitWinterSnow()
+        {
+            if (winterGroup == null) return;
+            Transform snow = null;
+            Transform[] all = winterGroup.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+                if (all[i] != null && all[i].name == "Snow") { snow = all[i]; break; }
+            if (snow == null) return;
+            float s = Mathf.Max(0.01f, transform.localScale.x);
+            float w = (CassWorldLayout.GroundXMax - CassWorldLayout.GroundXMin) + 40f;
+            float d = (CassWorldLayout.GroundZMax - CassWorldLayout.GroundZMin) + 40f;
+            const float snowWorldY = 0.1f;
+            snow.localPosition = new Vector3(0f, -0.03f, 0f);
+            snow.localScale = new Vector3(w / s, snowWorldY / s, d / s);
+        }
+
+        void FitCameraClip()
+        {
+            if (cam == null) cam = Camera.main;
+            if (cam == null) cam = UnityEngine.Object.FindFirstObjectByType<Camera>();
+            if (cam != null && cam.farClipPlane < AuthoredCameraFarClip)
+                cam.farClipPlane = AuthoredCameraFarClip;
         }
 
         void OnEnable() { GameSettings.Changed += ApplyCurrent; }
@@ -112,6 +142,7 @@ namespace CassPrototype
                 {
                     cam.clearFlags = CameraClearFlags.SolidColor;
                     cam.backgroundColor = setup.fogColor;
+                    if (cam.farClipPlane < AuthoredCameraFarClip) cam.farClipPlane = AuthoredCameraFarClip;
                 }
             }
 

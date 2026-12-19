@@ -58,6 +58,16 @@ namespace CassPrototype.EditorTools
             new MatBinding("ENV_PROP_SIGN", "paint", 1f, 1f, 0.2f),
             new MatBinding("ENV_PROP_CAR", "paint", 1f, 1f, 0.18f),
             new MatBinding("ENV_PROP_CAR_RED", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_WHITE", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_BLACK", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_SILVER", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_BLUE", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_GREEN", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_YELLOW", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_CAR_ORANGE", "paint", 1f, 1f, 0.18f),
+            new MatBinding("ENV_PROP_TYRE", "rubber", 2f, 2f, 0.7f),
+            new MatBinding("ENV_PROP_CHROME", "metal", 1f, 1f, 0.35f),
+            new MatBinding("ENV_PROP_GLASS", "paint", 1f, 1f, 0.1f),
             new MatBinding("ENV_MARKING", "paint", 1f, 1f, 0.25f),
             new MatBinding("ENV_FABRIC_BED", "fabric", 1.5f, 1.5f, 0.45f),
             new MatBinding("ENV_FABRIC_SOFA", "fabric", 1.5f, 1.5f, 0.45f)
@@ -135,7 +145,7 @@ namespace CassPrototype.EditorTools
         static int GenerateTextures()
         {
             EnsureFolder(TexFolder);
-            string[] families = { "asphalt", "concrete", "stucco", "brick", "roof_tile", "shingle", "wood", "metal", "fabric", "dirt", "paving", "foliage", "paint" };
+            string[] families = { "asphalt", "concrete", "stucco", "brick", "roof_tile", "shingle", "wood", "metal", "fabric", "dirt", "paving", "foliage", "paint", "rubber" };
             HashSet<string> seen = new HashSet<string>();
             int written = 0;
             for (int i = 0; i < families.Length; i++)
@@ -159,6 +169,7 @@ namespace CassPrototype.EditorTools
                     case "fabric": strength = 1.8f; break;
                     case "metal": strength = 1.1f; break;
                     case "stucco": strength = 1.3f; break;
+                    case "rubber": strength = 3.0f; break;
                     default: strength = 0.8f; break;
                 }
                 WritePng(TexFolder + "/env_" + families[i] + "_a.png", BuildAlbedo(lum), false);
@@ -300,6 +311,7 @@ namespace CassPrototype.EditorTools
                         case "dirt": PatternDirt(u, v, out l, out hh); break;
                         case "paving": PatternPaving(u, v, out l, out hh); break;
                         case "foliage": PatternFoliage(u, v, out l, out hh); break;
+                        case "rubber": PatternRubber(u, v, out l, out hh); break;
                         default: PatternPaint(u, v, out l, out hh); break;
                     }
                     int idx = y * Size + x;
@@ -489,6 +501,16 @@ namespace CassPrototype.EditorTools
             float mid = VNoise(u * 24f, v * 24f, 24, 24, 283);
             l = 0.88f + 0.10f * (macro - 0.5f) + 0.06f * (mid - 0.5f) + 0.04f * (fine - 0.5f);
             h = 0.50f + 0.30f * (fine - 0.5f) + 0.20f * (macro - 0.5f);
+        }
+
+        // Tyre rubber: matte grain + angled tread blocks.
+        static void PatternRubber(float u, float v, out float l, out float h)
+        {
+            float grain = VNoise(u * 150f, v * 150f, 150, 150, 291);
+            float block = Mathf.Abs(Mathf.Sin((u * 7f + v * 9f) * Mathf.PI));
+            float groove = SmoothStep(0.72f, 0.94f, block);
+            l = 0.52f + 0.14f * (grain - 0.5f) - 0.16f * groove;
+            h = 0.62f - 0.36f * groove + 0.12f * (grain - 0.5f);
         }
 
         // ---------------- noise helpers ----------------

@@ -10,12 +10,18 @@ namespace CassPrototype
     public static class CassWorldLayout
     {
         // ---- road grid (metres, world space) ----
-        // RoadX[5] = 2 and RoadZ[5] = -10 keep the original spawn junction.
-        // The west and south roads (-198 / -210) are the map expansion: one extra
-        // row and column of blocks, so the town grows outward without moving any
-        // existing road, house, landmark or highway merge.
-        public static readonly float[] RoadX = { -198f, -158f, -118f, -78f, -38f, 2f, 42f, 82f, 122f };
-        public static readonly float[] RoadZ = { -210f, -170f, -130f, -90f, -50f, -10f, 30f, 70f, 100f, 140f };
+        // RoadX[10] = 2 and RoadZ[9] = -10 keep the original spawn junction.
+        // The grid is GTA-scale now: five extra columns west and three extra rows
+        // north of the original town, so the spawn block never moved but the city
+        // runs -398..122 m east-west and -370..220 m north-south.
+        public static readonly float[] RoadX =
+        {
+            -398f, -358f, -318f, -278f, -238f, -198f, -158f, -118f, -78f, -38f, 2f, 42f, 82f, 122f
+        };
+        public static readonly float[] RoadZ =
+        {
+            -370f, -330f, -290f, -250f, -210f, -170f, -130f, -90f, -50f, -10f, 30f, 70f, 100f, 140f, 180f, 220f
+        };
 
         public const float SpawnJunctionX = 2f;
         public const float SpawnJunctionZ = -10f;
@@ -26,20 +32,53 @@ namespace CassPrototype
         public const float Yard = 1.5f;
 
         // Road grid extents (edge of the outer asphalt).
-        public const float GridXMin = -204f;   // RoadX[0] - RoadHalf
+        public const float GridXMin = -404f;   // RoadX[0] - RoadHalf
         public const float GridXMax = 128f;    // RoadX[last] + RoadHalf
-        public const float GridZMin = -216f;   // RoadZ[0] - RoadHalf
-        public const float GridZMax = 146f;    // RoadZ[last] + RoadHalf
+        public const float GridZMin = -376f;   // RoadZ[0] - RoadHalf
+        public const float GridZMax = 226f;    // RoadZ[last] + RoadHalf
 
         // Ground slab extents. CassEnvironmentBuilder resizes Map/Cube to these.
         // The west / south slabs also carry the outer house rows that sit 36 m
-        // beyond the first road, so they run a little past the grid edge.
-        public const float GroundXMin = -252f;
+        // beyond the first road, so they run a little past the grid edge; the
+        // west edge also has to clear the curved parkway bulge.
+        public const float GroundXMin = -460f;
         public const float GroundXMax = 720f;
-        public const float GroundZMin = -264f;
-        public const float GroundZMax = 195f;
-        // Outer house rows stay around the original town footprint, not the highway spur.
+        public const float GroundZMin = -400f;
+        public const float GroundZMax = 266f;
+        // Outer house rows stay around the town footprint, not the highway spur.
         public const float OuterRowXMax = 300f;
+
+        // ---- curved parkway (scenic west loop into the old town) ----
+        // Leaves the south-west grid corner, bows outside the west edge and
+        // rejoins the z=-210 street at the old town's north gate. Ground-level
+        // asphalt baked into ROADS so the scooter treats it like any other road.
+        public static readonly Vector2[] ParkwayControls =
+        {
+            new Vector2(-398f, -370f),
+            new Vector2(-418f, -356f),
+            new Vector2(-428f, -330f),
+            new Vector2(-430f, -300f),
+            new Vector2(-424f, -268f),
+            new Vector2(-408f, -240f),
+            new Vector2(-384f, -220f),
+            new Vector2(-352f, -210f),
+            new Vector2(-318f, -210f)
+        };
+
+        public const int ParkwaySubSteps = 14;
+        public const float ParkwayHalfWidth = 5f;
+        public const float ParkwayClearance = 15f;
+
+        // ---- districts (POIs) ----
+        // Old town: dense low-rise shopfronts west of the suburbs.
+        public const float OldTownXMin = -358f, OldTownXMax = -238f;
+        public const float OldTownZMin = -210f, OldTownZMax = -90f;
+        // Industrial park: wide warehouses in the south-west.
+        public const float IndustrialXMin = -238f, IndustrialXMax = -158f;
+        public const float IndustrialZMin = -330f, IndustrialZMax = -250f;
+        // Boarded-up dealership block directly east of the spawn block.
+        public const float DealershipXMin = 48f, DealershipXMax = 76f;
+        public const float DealershipZMin = -4f, DealershipZMax = 24f;
 
         // River running north-south through the eastern expansion; the highway
         // crosses it on the bridge. Stops at RiverZMax so the return leg of the
@@ -400,6 +439,95 @@ namespace CassPrototype
         public static bool InOffroadBounds(float x, float z)
         {
             return x >= OffroadXMin && x <= OffroadXMax && z >= OffroadZMin && z <= OffroadZMax;
+        }
+
+        // ---- curved parkway sampling ----
+        static List<HighwayPoint> cachedParkway;
+
+        public static List<HighwayPoint> SampleParkway()
+        {
+            if (cachedParkway != null) return cachedParkway;
+
+            Vector2[] c = ParkwayControls;
+            int n = c.Length;
+            List<Vector2> raw = new List<Vector2>((n - 1) * ParkwaySubSteps + 1);
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 p0 = c[Mathf.Max(i - 1, 0)];
+                Vector2 p1 = c[i];
+                Vector2 p2 = c[i + 1];
+                Vector2 p3 = c[Mathf.Min(i + 2, n - 1)];
+                for (int k = 0; k < ParkwaySubSteps; k++)
+                {
+                    float t = k / (float)ParkwaySubSteps;
+                    float t2 = t * t, t3 = t2 * t;
+                    Vector2 p = 0.5f * ((2f * p1) + (-p0 + p2) * t +
+                                        (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+                                        (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+                    raw.Add(p);
+                }
+            }
+            raw.Add(c[n - 1]);
+
+            int count = raw.Count;
+            float[] sArr = new float[count];
+            for (int i = 1; i < count; i++) sArr[i] = sArr[i - 1] + Vector2.Distance(raw[i], raw[i - 1]);
+
+            List<HighwayPoint> pts = new List<HighwayPoint>(count);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 a = raw[Mathf.Max(i - 1, 0)];
+                Vector2 b = raw[Mathf.Min(i + 1, count - 1)];
+                Vector2 tan = b - a;
+                if (tan.sqrMagnitude < 1e-8f) tan = Vector2.up;
+                tan.Normalize();
+                pts.Add(new HighwayPoint
+                {
+                    Pos = raw[i],
+                    Tangent = tan,
+                    Right = new Vector2(tan.y, -tan.x),
+                    S = sArr[i],
+                    Height = 0f
+                });
+            }
+            cachedParkway = pts;
+            return pts;
+        }
+
+        // True when a block rectangle comes within `clearance` metres of the
+        // parkway centreline (used to skip buildings the ribbon would clip).
+        public static bool ParkwayNearRect(float x0, float x1, float z0, float z1, float clearance)
+        {
+            List<HighwayPoint> pts = SampleParkway();
+            float c2 = clearance * clearance;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vector2 p = pts[i].Pos;
+                float dx = Mathf.Max(x0 - p.x, 0f, p.x - x1);
+                float dz = Mathf.Max(z0 - p.y, 0f, p.y - z1);
+                if (dx * dx + dz * dz < c2) return true;
+            }
+            return false;
+        }
+
+        // ---- districts ----
+
+        public static bool IsOldTownBlock(float x0, float x1, float z0, float z1)
+        {
+            return x0 >= OldTownXMin - 0.1f && x1 <= OldTownXMax + 0.1f &&
+                   z0 >= OldTownZMin - 0.1f && z1 <= OldTownZMax + 0.1f;
+        }
+
+        public static bool IsIndustrialBlock(float x0, float x1, float z0, float z1)
+        {
+            return x0 >= IndustrialXMin - 0.1f && x1 <= IndustrialXMax + 0.1f &&
+                   z0 >= IndustrialZMin - 0.1f && z1 <= IndustrialZMax + 0.1f;
+        }
+
+        public static bool IsDealershipBlock(float x0, float x1, float z0, float z1)
+        {
+            return Mathf.Abs(x0 - DealershipXMin) < 0.1f && Mathf.Abs(x1 - DealershipXMax) < 0.1f &&
+                   Mathf.Abs(z0 - DealershipZMin) < 0.1f && Mathf.Abs(z1 - DealershipZMax) < 0.1f;
         }
 
         // ---- grid helpers (shared with police patrol / chase) ----

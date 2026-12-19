@@ -167,6 +167,15 @@ namespace CassPrototype.EditorTools
             Material matPropCar = MakeMat("ENV_PROP_CAR", new Color(0.60f, 0.64f, 0.68f), 0.62f, false, Color.black);
             Material matPropGlass = MakeMat("ENV_PROP_GLASS", new Color(0.06f, 0.09f, 0.12f), 0.90f, false, Color.black);
             Material matPropCar2 = MakeMat("ENV_PROP_CAR_RED", new Color(0.46f, 0.12f, 0.11f), 0.60f, false, Color.black);
+            Material matPropTyre = MakeMat("ENV_PROP_TYRE", new Color(0.035f, 0.036f, 0.04f), 0.12f, false, Color.black);
+            Material matPropChrome = MakeMat("ENV_PROP_CHROME", new Color(0.72f, 0.74f, 0.78f), 0.86f, false, Color.black);
+            Material matPropWhite = MakeMat("ENV_PROP_CAR_WHITE", new Color(0.82f, 0.83f, 0.80f), 0.62f, false, Color.black);
+            Material matPropBlack = MakeMat("ENV_PROP_CAR_BLACK", new Color(0.06f, 0.065f, 0.075f), 0.66f, false, Color.black);
+            Material matPropSilver = MakeMat("ENV_PROP_CAR_SILVER", new Color(0.55f, 0.58f, 0.62f), 0.70f, false, Color.black);
+            Material matPropBlue = MakeMat("ENV_PROP_CAR_BLUE", new Color(0.10f, 0.22f, 0.44f), 0.62f, false, Color.black);
+            Material matPropGreen = MakeMat("ENV_PROP_CAR_GREEN", new Color(0.12f, 0.30f, 0.20f), 0.60f, false, Color.black);
+            Material matPropYellow = MakeMat("ENV_PROP_CAR_YELLOW", new Color(0.80f, 0.62f, 0.10f), 0.62f, false, Color.black);
+            Material matPropOrange2 = MakeMat("ENV_PROP_CAR_ORANGE", new Color(0.72f, 0.30f, 0.07f), 0.62f, false, Color.black);
 
             Material[] roadMats = { matAsphalt };
             Material[] markMats = { matMarking };
@@ -185,7 +194,9 @@ namespace CassPrototype.EditorTools
             Material[] propMats =
             {
                 matPropMetal, matPropLamp, matPropConcrete, matPropWood, matPropLeaf,
-                matPropSign, matPropCar, matPropGlass, matPropCar2
+                matPropSign, matPropCar, matPropGlass, matPropCar2,
+                matPropTyre, matPropChrome, matPropWhite, matPropBlack, matPropSilver,
+                matPropBlue, matPropGreen, matPropYellow, matPropOrange2
             };
 
             // ---- bake meshes + scene objects ----
@@ -312,6 +323,19 @@ namespace CassPrototype.EditorTools
                     if (hi - lo > 0.01f) QuadTop(m, 0, xc - RoadHalf, xc + RoadHalf, lo, hi, y);
                 }
             }
+
+            // Curved parkway ribbon, baked into the same ROADS collider. Sits a
+            // hair above the grid asphalt so the shared junction quads never z-fight.
+            List<CassWorldLayout.HighwayPoint> park = CassWorldLayout.SampleParkway();
+            float py = y + 0.0004f;
+            float phw = CassWorldLayout.ParkwayHalfWidth;
+            for (int i = 0; i < park.Count - 1; i++)
+            {
+                CassWorldLayout.HighwayPoint a = park[i], b = park[i + 1];
+                m.Quad(0,
+                    V(a.Pos + a.Right * phw, py), V(a.Pos - a.Right * phw, py),
+                    V(b.Pos - b.Right * phw, py), V(b.Pos + b.Right * phw, py));
+            }
         }
 
         static void BuildMarkings(MeshData m, float groundY)
@@ -355,6 +379,20 @@ namespace CassPrototype.EditorTools
                 if (ex1 <= xMax + 0.01f) ZebraAcrossX(m, zc, ex0, ex1, y);
                 float wx1 = xc - RoadHalf - CrossGap, wx0 = wx1 - CrossDepth;
                 if (wx0 >= xMin - 0.01f) ZebraAcrossX(m, zc, wx0, wx1, y);
+            }
+
+            // Curved parkway centre dashes (same dash cadence as the grid).
+            List<CassWorldLayout.HighwayPoint> park = CassWorldLayout.SampleParkway();
+            float pTotal = park.Count > 0 ? park[park.Count - 1].S : 0f;
+            for (float s = 12f; s + DashLen <= pTotal - 12f; s += DashLen + DashGap)
+            {
+                CassWorldLayout.HighwayPoint a = CassWorldLayout.EvaluateHighway(park, s);
+                CassWorldLayout.HighwayPoint b = CassWorldLayout.EvaluateHighway(park, s + DashLen);
+                Vector3 aL = new Vector3(a.Pos.x - a.Right.x * DashW * 0.5f, y + 0.0004f, a.Pos.y - a.Right.y * DashW * 0.5f);
+                Vector3 aR = new Vector3(a.Pos.x + a.Right.x * DashW * 0.5f, y + 0.0004f, a.Pos.y + a.Right.y * DashW * 0.5f);
+                Vector3 bR = new Vector3(b.Pos.x + b.Right.x * DashW * 0.5f, y + 0.0004f, b.Pos.y + b.Right.y * DashW * 0.5f);
+                Vector3 bL = new Vector3(b.Pos.x - b.Right.x * DashW * 0.5f, y + 0.0004f, b.Pos.y - b.Right.y * DashW * 0.5f);
+                m.Quad(0, aR, aL, bL, bR);
             }
         }
 
@@ -745,9 +783,25 @@ namespace CassPrototype.EditorTools
                 float iz0 = bz0 + SidewalkW, iz1 = bz1 - SidewalkW;
                 // The spawn house owns its block; generated towers would sit inside it.
                 if (CassSpawnLayout.IsSpawnBlock(bx0, bx1, bz0, bz1)) continue;
+                // The boarded-up dealership owns the block east of the spawn lot.
+                if (CassWorldLayout.IsDealershipBlock(bx0, bx1, bz0, bz1))
+                {
+                    AddDealership(bld, groundY);
+                    continue;
+                }
+                // Keep buildings off the curved parkway ribbon.
+                if (CassWorldLayout.ParkwayNearRect(bx0, bx1, bz0, bz1, CassWorldLayout.ParkwayClearance)) continue;
                 bool city = CassWorldLayout.IsCityBlock(bx0, bx1, bz0, bz1);
 
-                if (city)
+                if (CassWorldLayout.IsOldTownBlock(bx0, bx1, bz0, bz1))
+                {
+                    BuildOldTownBlock(bld, groundY, rng, ix0, ix1, iz0, iz1);
+                }
+                else if (CassWorldLayout.IsIndustrialBlock(bx0, bx1, bz0, bz1))
+                {
+                    BuildIndustrialBlock(bld, groundY, rng, ix0, ix1, iz0, iz1);
+                }
+                else if (city)
                 {
                     float cellW = (ix1 - ix0) * 0.5f, cellD = (iz1 - iz0) * 0.5f;
                     for (int col = 0; col < 2; col++)
@@ -785,6 +839,96 @@ namespace CassPrototype.EditorTools
                     }
                 }
             }
+        }
+
+        // ---------------- districts (old town, industrial park, dealership) ----------------
+
+        static void BuildOldTownBlock(MeshData bld, float groundY, System.Random rng, float ix0, float ix1, float iz0, float iz1)
+        {
+            float wSpan = ix1 - ix0;
+            const float gap = 0.9f;
+            float w = (wSpan - gap * 2f) / 3f;
+            // Shopfront rows on the south (+1, faces -Z) and north (faces +Z) edges.
+            for (int side = 0; side < 2; side++)
+            {
+                float depth = Rand(rng, 7.4f, 8.4f);
+                float cz = side == 0 ? iz0 + depth * 0.5f : iz1 - depth * 0.5f;
+                for (int k = 0; k < 3; k++)
+                {
+                    float cx = ix0 + w * (k + 0.5f) + gap * k;
+                    AddBuilding(bld, groundY, cx, cz, w - 0.25f, depth, rng.Next(2, 4), PickWall(rng), side == 0 ? 1 : 0);
+                }
+            }
+            // East + west rows fill the middle of the block.
+            float innerZ0 = iz0 + 9.4f, innerZ1 = iz1 - 9.4f;
+            if (innerZ1 - innerZ0 > 9f)
+            {
+                float depth = Rand(rng, 7.2f, 8.2f);
+                float len = innerZ1 - innerZ0;
+                float wZ = (len - 0.8f) * 0.5f;
+                for (int k = 0; k < 2; k++)
+                {
+                    float cz = innerZ0 + wZ * (k + 0.5f) + 0.8f * k;
+                    AddBuilding(bld, groundY, ix0 + depth * 0.5f, cz, depth, wZ - 0.25f, rng.Next(2, 4), PickWall(rng), 3);
+                    AddBuilding(bld, groundY, ix1 - depth * 0.5f, cz, depth, wZ - 0.25f, rng.Next(2, 4), PickWall(rng), 2);
+                }
+            }
+        }
+
+        static void BuildIndustrialBlock(MeshData bld, float groundY, System.Random rng, float ix0, float ix1, float iz0, float iz1)
+        {
+            float w = Mathf.Min(26f, (ix1 - ix0) * 0.72f);
+            float d = Mathf.Min(20f, (iz1 - iz0) * 0.72f);
+            float cx = (ix0 + ix1) * 0.5f - 2.5f + Rand(rng, -1.5f, 1.5f);
+            float cz = (iz0 + iz1) * 0.5f + Rand(rng, -1.5f, 1.5f);
+            AddBuilding(bld, groundY, cx, cz, w, d, rng.Next(1, 3), PickWall(rng), 2);
+
+            // Low annex in the remaining east strip of the block.
+            float ax0 = cx + w * 0.5f + 0.9f;
+            float ax1 = ix1 - 0.4f;
+            if (ax1 - ax0 > 5f)
+            {
+                float aw = ax1 - ax0;
+                AddBuilding(bld, groundY, (ax0 + ax1) * 0.5f, cz + Rand(rng, -2.5f, 2.5f),
+                    aw, Mathf.Min(11f, d * 0.7f), 1, 1, 3);
+            }
+        }
+
+        // Boarded-up showroom on the block east of the spawn house.
+        // Shell + concrete lot pad go into BUILDINGS; boards, roof sign and
+        // "COMING SOON" letters are baked into PROPS by BuildDealershipProps.
+        static void AddDealership(MeshData m, float groundY)
+        {
+            buildingCount++;
+            const float cx = 66f, cz = 15f, w = 16f, d = 14f, h = 6.4f;
+            float hw = w * 0.5f, hd = d * 0.5f;
+            Vector3 c = new Vector3(cx, groundY, cz);
+            Vector3 up = Vector3.up;
+
+            // Concrete lot pad across the whole block interior.
+            AxisBox(m, 1, CassWorldLayout.DealershipXMin + 2f, CassWorldLayout.DealershipXMax - 2f,
+                groundY, groundY + 0.035f, CassWorldLayout.DealershipZMin + 2f, CassWorldLayout.DealershipZMax - 2f);
+
+            // Shell walls.
+            Plane(m, 1, c + Vector3.forward * hd + up * (h * 0.5f), Vector3.right, up, hw, h * 0.5f);
+            Plane(m, 1, c + Vector3.back * hd + up * (h * 0.5f), Vector3.left, up, hw, h * 0.5f);
+            Plane(m, 1, c + Vector3.right * hw + up * (h * 0.5f), Vector3.back, up, hd, h * 0.5f);
+            Plane(m, 1, c + Vector3.left * hw + up * (h * 0.5f), Vector3.forward, up, hd, h * 0.5f);
+            float roofY = groundY + h;
+            QuadTop(m, BldRoof, cx - hw, cx + hw, cz - hd, cz + hd, roofY);
+
+            float pt = 0.36f, ph = 0.55f;
+            AxisBox(m, BldRoof, cx - hw, cx + hw, roofY, roofY + ph, cz + hd - pt, cz + hd);
+            AxisBox(m, BldRoof, cx - hw, cx + hw, roofY, roofY + ph, cz - hd, cz - hd + pt);
+            AxisBox(m, BldRoof, cx - hw, cx - hw + pt, roofY, roofY + ph, cz - hd + pt, cz + hd - pt);
+            AxisBox(m, BldRoof, cx + hw - pt, cx + hw, roofY, roofY + ph, cz - hd + pt, cz + hd - pt);
+
+            // Full-width showroom glazing + twin glass doors on the front (-Z).
+            Plane(m, BldWindow, c + Vector3.back * (hd + 0.03f) + up * 2.75f, Vector3.left, up, hw - 0.7f, 2.35f);
+            Plane(m, BldWindow, c + Vector3.back * (hd + 0.05f) + up * 1.25f + Vector3.left * 2.2f, Vector3.left, up, 0.9f, 1.2f);
+            Plane(m, BldWindow, c + Vector3.back * (hd + 0.05f) + up * 1.25f + Vector3.right * 2.2f, Vector3.left, up, 0.9f, 1.2f);
+            // Rear service door.
+            Plane(m, BldDoor, c + Vector3.forward * (hd + 0.03f) + up * 1.2f, Vector3.right, up, 0.8f, 1.2f);
         }
 
         static void BuildOuterRows(MeshData hse, float groundY, System.Random rng, Bounds gb)

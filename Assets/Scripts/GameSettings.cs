@@ -18,6 +18,16 @@ namespace CassPrototype
         HARD = 3
     }
 
+    // Ambient traffic density: OFF parks the system, PERFORMANCE keeps a handful
+    // of cars alive, NORMAL is the town default and BUSY fills every street.
+    public enum NpcCarMode
+    {
+        OFF = 0,
+        PERFORMANCE = 1,
+        NORMAL = 2,
+        BUSY = 3
+    }
+
     // Shared runtime settings. Persisted in PlayerPrefs so themes, speed, drive
     // feel, police difficulty, player height and audio volumes survive reloads.
     public static class GameSettings
@@ -100,6 +110,17 @@ namespace CassPrototype
         public const string KEY_SCOOTER = "cass.vol.scooter";
         public const string KEY_SFX = "cass.vol.sfx";
         public const string KEY_UPDATE_LOG = "cass.ui.updateLog";
+        public const string KEY_NPC_CARS = "cass.npc.cars";
+        public const string KEY_NPC_COLLISIONS = "cass.npc.collisions";
+
+        // Ambient traffic: street cars cruise 40 km/h, highway cars 80 km/h.
+        public const float NPC_STREET_SPEED_KMH = 40f;
+        public const float NPC_HIGHWAY_SPEED_KMH = 80f;
+        public const int NPC_CARS_OFF = 0;
+        public const int NPC_CARS_PERFORMANCE = 6;
+        public const int NPC_CARS_NORMAL = 14;
+        public const int NPC_CARS_BUSY = 24;
+        public const NpcCarMode DEFAULT_NPC_CARS = NpcCarMode.NORMAL;
 
         public static event Action Changed;
 
@@ -117,6 +138,8 @@ namespace CassPrototype
         static float s_ScooterVolume = DEFAULT_SCOOTER_VOLUME;
         static float s_SfxVolume = DEFAULT_SFX_VOLUME;
         static bool s_UpdateLogVisible = true;
+        static NpcCarMode s_NpcCarMode = DEFAULT_NPC_CARS;
+        static bool s_NpcCarCollisions = true;
 
         public static TimeTheme Theme
         {
@@ -317,6 +340,57 @@ namespace CassPrototype
             set { SetVolume(ref s_SfxVolume, value, KEY_SFX); }
         }
 
+        public static NpcCarMode NpcCars
+        {
+            get { EnsureLoaded(); return s_NpcCarMode; }
+            set
+            {
+                EnsureLoaded();
+                if (s_NpcCarMode == value) return;
+                s_NpcCarMode = value;
+                PlayerPrefs.SetInt(KEY_NPC_CARS, (int)value);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        public static bool NpcCarCollisions
+        {
+            get { EnsureLoaded(); return s_NpcCarCollisions; }
+            set
+            {
+                EnsureLoaded();
+                if (s_NpcCarCollisions == value) return;
+                s_NpcCarCollisions = value;
+                PlayerPrefs.SetInt(KEY_NPC_COLLISIONS, value ? 1 : 0);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        public static int NpcCarCount(NpcCarMode mode)
+        {
+            switch (mode)
+            {
+                case NpcCarMode.PERFORMANCE: return NPC_CARS_PERFORMANCE;
+                case NpcCarMode.NORMAL: return NPC_CARS_NORMAL;
+                case NpcCarMode.BUSY: return NPC_CARS_BUSY;
+                default: return NPC_CARS_OFF;
+            }
+        }
+
+        public static string NpcCarModeLabel(NpcCarMode mode)
+        {
+            switch (mode)
+            {
+                case NpcCarMode.OFF: return "OFF";
+                case NpcCarMode.PERFORMANCE: return "PERFORMANCE";
+                case NpcCarMode.NORMAL: return "NORMAL";
+                case NpcCarMode.BUSY: return "BUSY";
+                default: return "OFF";
+            }
+        }
+
         // Re-reads every persisted value from PlayerPrefs and broadcasts Changed so
         // the menu, lighting, rider and audio apply what was saved last session.
         public static void ReloadFromStorage()
@@ -376,6 +450,8 @@ namespace CassPrototype
             s_ScooterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KEY_SCOOTER, DEFAULT_SCOOTER_VOLUME));
             s_SfxVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KEY_SFX, DEFAULT_SFX_VOLUME));
             s_UpdateLogVisible = PlayerPrefs.GetInt(KEY_UPDATE_LOG, 1) != 0;
+            s_NpcCarMode = (NpcCarMode)Mathf.Clamp(PlayerPrefs.GetInt(KEY_NPC_CARS, (int)DEFAULT_NPC_CARS), 0, (int)NpcCarMode.BUSY);
+            s_NpcCarCollisions = PlayerPrefs.GetInt(KEY_NPC_COLLISIONS, 1) != 0;
         }
 
         public static void ResetAll()
@@ -393,6 +469,8 @@ namespace CassPrototype
             ScooterVolume = DEFAULT_SCOOTER_VOLUME;
             SfxVolume = DEFAULT_SFX_VOLUME;
             UpdateLogVisible = true;
+            NpcCars = DEFAULT_NPC_CARS;
+            NpcCarCollisions = true;
         }
     }
 }

@@ -739,7 +739,9 @@ namespace CassPrototype.EditorTools
             dim.raycastTarget = true;
 
             Image panel = NewImage("PANEL", pm, PanelBg);
-            Place(panel.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1360f, 880f));
+            // Taller than the original 880 so the NPC CARS section fits below POLICE
+            // without crowding the PlayFab ID footer.
+            Place(panel.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1360f, 980f));
             panel.raycastTarget = true;
 
             Image panelAccent = NewImage("ACCENT", panel.transform, Orange);
@@ -851,13 +853,35 @@ namespace CassPrototype.EditorTools
             Place(policeHint.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -368f), new Vector2(colWidth, 62f));
             policeHint.lineSpacing = 1.1f;
 
-            // Middle column bottom: the player's PlayFab ID (bottom of SETTINGS).
+            // Middle column bottom: NPC CARS density + collisions toggle, then the
+            // player's PlayFab ID (bottom of SETTINGS).
+            Text npcLabel = NewText("NPC_CARS_LABEL", settings, "NPC CARS", 26, Color.white, TextAnchor.MiddleLeft, font);
+            Place(npcLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -458f), new Vector2(220f, 30f));
+
+            Text npcModeValue = NewText("NPC_CARS_VALUE", settings, GameSettings.NpcCarModeLabel(GameSettings.NpcCars), 24,
+                new Color(1f, 0.72f, 0.3f, 1f), TextAnchor.MiddleRight, font);
+            Place(npcModeValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + colWidth - 170f, -458f), new Vector2(170f, 30f));
+
+            Button npcOffBtn = MakeButton("BTN_NPC_OFF", settings, "OFF", font, 21,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -492f), new Vector2(186f, 44f), out label, false);
+            Button npcPerfBtn = MakeButton("BTN_NPC_PERFORMANCE", settings, "PERFORMANCE", font, 21,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + 198f, -492f), new Vector2(186f, 44f), out label, false);
+            Button npcNormalBtn = MakeButton("BTN_NPC_NORMAL", settings, "NORMAL", font, 21,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -540f), new Vector2(186f, 44f), out label, false);
+            Button npcBusyBtn = MakeButton("BTN_NPC_BUSY", settings, "BUSY", font, 21,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid + 198f, -540f), new Vector2(186f, 44f), out label, false);
+
+            Button npcCollisionsBtn = MakeButton("BTN_NPC_COLLISIONS", settings,
+                "NPC COLLISIONS: " + (GameSettings.NpcCarCollisions ? "ON" : "OFF"), font, 20,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -588f), new Vector2(colWidth, 40f),
+                out Text npcCollisionsLabel, true);
+
             Text accountLabel = NewText("ACCOUNT_LABEL", settings, "PLAYFAB ID", 15,
                 new Color(1f, 1f, 1f, 0.45f), TextAnchor.MiddleLeft, font);
-            Place(accountLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -466f), new Vector2(colWidth, 22f));
+            Place(accountLabel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -636f), new Vector2(colWidth, 22f));
 
             Text accountValue = NewText("ACCOUNT_ID", settings, "PLAYFAB ID: -", 19, Color.white, TextAnchor.MiddleLeft, font);
-            Place(accountValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -490f), new Vector2(colWidth, 30f));
+            Place(accountValue.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(colMid, -658f), new Vector2(colWidth, 30f));
             accountValue.horizontalOverflow = HorizontalWrapMode.Wrap;
 
             // Right column: sound volumes (0 - 100%).
@@ -951,6 +975,13 @@ namespace CassPrototype.EditorTools
             Place(updateBody, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -208f), new Vector2(220f, 640f));
 
             Text updatesText = NewText("UPDATES_TEXT", updateBody,
+                "v0.7 - GTA-SCALE CITY + TRAFFIC\n" +
+                "- HIGHWAYS, CURVED PARKWAY, OLD TOWN, INDUSTRIAL\n" +
+                "- BOARDED-UP DEALERSHIP EAST OF THE HOUSE\n" +
+                "- NEW + CLASSIC CAR MODELS, ENV TEXTURES ON EVERYTHING\n" +
+                "- SKYBOX RESCALED TO COVER THE BIGGER MAP\n" +
+                "- NPC CARS: OFF / PERFORMANCE / NORMAL / BUSY\n" +
+                "- NPC COLLISIONS TOGGLE IN SETTINGS\n\n" +
                 "v0.6 - CASH STORE + CITY GROWTH\n" +
                 "- STORE: CONTROLLERS, BATTERIES, MOTORS, BRAKES\n" +
                 "- PARTS STACK ON YOUR SETTINGS + SAVE TO PLAYFAB\n" +
@@ -1021,6 +1052,18 @@ namespace CassPrototype.EditorTools
             pause.policeMediumImage = policeMediumBtn.targetGraphic as Image;
             pause.policeHardImage = policeHardBtn.targetGraphic as Image;
             pause.policeModeText = policeModeValue;
+            pause.npcOffButton = npcOffBtn;
+            pause.npcPerformanceButton = npcPerfBtn;
+            pause.npcNormalButton = npcNormalBtn;
+            pause.npcBusyButton = npcBusyBtn;
+            pause.npcOffImage = npcOffBtn.targetGraphic as Image;
+            pause.npcPerformanceImage = npcPerfBtn.targetGraphic as Image;
+            pause.npcNormalImage = npcNormalBtn.targetGraphic as Image;
+            pause.npcBusyImage = npcBusyBtn.targetGraphic as Image;
+            pause.npcCarsValueText = npcModeValue;
+            pause.npcCollisionsButton = npcCollisionsBtn;
+            pause.npcCollisionsImage = npcCollisionsBtn.targetGraphic as Image;
+            pause.npcCollisionsLabel = npcCollisionsLabel;
             pause.heightSlider = heightSlider;
             pause.heightValueText = heightValue;
             pause.fieldOfViewSlider = fieldOfViewSlider;
