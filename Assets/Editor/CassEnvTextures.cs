@@ -70,7 +70,10 @@ namespace CassPrototype.EditorTools
             new MatBinding("ENV_PROP_GLASS", "paint", 1f, 1f, 0.1f),
             new MatBinding("ENV_MARKING", "paint", 1f, 1f, 0.25f),
             new MatBinding("ENV_FABRIC_BED", "fabric", 1.5f, 1.5f, 0.45f),
-            new MatBinding("ENV_FABRIC_SOFA", "fabric", 1.5f, 1.5f, 0.45f)
+            new MatBinding("ENV_FABRIC_SOFA", "fabric", 1.5f, 1.5f, 0.45f),
+            new MatBinding("ENV_GRASS", "foliage", 1f, 1f, 0.65f),
+            new MatBinding("ENV_PATH", "paving", 1f, 1f, 0.6f),
+            new MatBinding("ENV_SKATE_CONCRETE", "concrete", 1f, 1f, 0.55f)
         };
 
         public static void ApplyAll()

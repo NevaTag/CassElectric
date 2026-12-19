@@ -80,6 +80,63 @@ namespace CassPrototype
         public const float DealershipXMin = 48f, DealershipXMax = 76f;
         public const float DealershipZMin = -4f, DealershipZMax = 24f;
 
+        // ---- extra districts (parks, skate park, forest, POI lots, curved avenue) ----
+        // Interior block rects: road edge + RoadHalf .. next road edge - RoadHalf.
+        public const float ParkXMin = -32f, ParkXMax = -4f, ParkZMin = -4f, ParkZMax = 24f;
+        public static readonly Vector2 ParkPondCentre = new Vector2(-10.5f, 17f);
+
+        public const float SkateXMin = -72f, SkateXMax = -44f, SkateZMin = -4f, SkateZMax = 24f;
+        public static readonly Vector2 SkateBowlCentre = new Vector2(-58f, 6.5f);
+
+        // Curved avenue showcase block (far north-east corner of the grid).
+        public const float AvenueXMin = 88f, AvenueXMax = 116f, AvenueZMin = 146f, AvenueZMax = 174f;
+
+        // Unique POI blocks.
+        public const int PoiNone = 0, PoiDiner = 1, PoiGas = 2, PoiMotel = 3, PoiWaterTower = 4;
+        public const float DinerXMin = 8f, DinerXMax = 36f, DinerZMin = 36f, DinerZMax = 64f;
+        public const float GasXMin = 48f, GasXMax = 76f, GasZMin = 36f, GasZMax = 64f;
+        public const float MotelXMin = 88f, MotelXMax = 116f, MotelZMin = -44f, MotelZMax = -16f;
+        public const float WaterXMin = -112f, WaterXMax = -84f, WaterZMin = -284f, WaterZMax = -256f;
+
+        // ---- forest (east expansion, north of the long highway and offroad hills) ----
+        public const float ForestXMin = 320f, ForestXMax = 700f;
+        public const float ForestZMin = 20f, ForestZMax = 250f;
+        public static readonly Vector2 ForestClearingCentre = new Vector2(656f, 198f);
+        public const int ForestSeed = 20261219;
+        public const int ForestTreeCount = 520;
+        public const float ForestRoadHalfWidth = 4.2f;
+
+        // Extra curved ribbon indices (highway sampling cache).
+        public const int CurveParkway = 0, CurveForest = 1, CurveAvenue = 2, ExtraCurveCount = 3;
+
+        public static readonly Vector2[] ForestRoadControls =
+        {
+            new Vector2(128f, 70f),
+            new Vector2(170f, 64f),
+            new Vector2(215f, 74f),
+            new Vector2(260f, 108f),
+            new Vector2(305f, 142f),
+            new Vector2(360f, 150f),
+            new Vector2(415f, 126f),
+            new Vector2(465f, 112f),
+            new Vector2(510f, 128f),
+            new Vector2(550f, 158f),
+            new Vector2(600f, 186f),
+            new Vector2(636f, 190f),
+            new Vector2(652f, 194f)
+        };
+
+        public static readonly Vector2[] AvenueControls =
+        {
+            new Vector2(88f, 146f),
+            new Vector2(92f, 156f),
+            new Vector2(99f, 165f),
+            new Vector2(107f, 171f),
+            new Vector2(116f, 174f)
+        };
+
+        public const int ExtraCurveSubSteps = 12;
+
         // River running north-south through the eastern expansion; the highway
         // crosses it on the bridge. Stops at RiverZMax so the return leg of the
         // highway loop stays north of the water.
@@ -528,6 +585,163 @@ namespace CassPrototype
         {
             return Mathf.Abs(x0 - DealershipXMin) < 0.1f && Mathf.Abs(x1 - DealershipXMax) < 0.1f &&
                    Mathf.Abs(z0 - DealershipZMin) < 0.1f && Mathf.Abs(z1 - DealershipZMax) < 0.1f;
+        }
+
+        // ---- extra curved ribbons ----
+
+        static readonly List<HighwayPoint>[] cachedExtraCurves = new List<HighwayPoint>[ExtraCurveCount];
+
+        static Vector2[] ExtraCurveControls(int curve)
+        {
+            if (curve == CurveForest) return ForestRoadControls;
+            if (curve == CurveAvenue) return AvenueControls;
+            return ParkwayControls;
+        }
+
+        public static float ExtraCurveHalfWidth(int curve)
+        {
+            if (curve == CurveForest) return ForestRoadHalfWidth;
+            return ParkwayHalfWidth;
+        }
+
+        public static bool ExtraCurveDashed(int curve) { return true; }
+
+        public static List<HighwayPoint> SampleExtraCurve(int curve)
+        {
+            if (curve == CurveParkway) return SampleParkway();
+            if (curve < 0 || curve >= ExtraCurveCount) return SampleParkway();
+            if (cachedExtraCurves[curve] != null) return cachedExtraCurves[curve];
+
+            Vector2[] c = ExtraCurveControls(curve);
+            int n = c.Length;
+            List<Vector2> raw = new List<Vector2>((n - 1) * ExtraCurveSubSteps + 1);
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 p0 = c[Mathf.Max(i - 1, 0)];
+                Vector2 p1 = c[i];
+                Vector2 p2 = c[i + 1];
+                Vector2 p3 = c[Mathf.Min(i + 2, n - 1)];
+                for (int k = 0; k < ExtraCurveSubSteps; k++)
+                {
+                    float t = k / (float)ExtraCurveSubSteps;
+                    float t2 = t * t, t3 = t2 * t;
+                    Vector2 p = 0.5f * ((2f * p1) + (-p0 + p2) * t +
+                                        (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+                                        (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+                    raw.Add(p);
+                }
+            }
+            raw.Add(c[n - 1]);
+
+            int count = raw.Count;
+            float[] sArr = new float[count];
+            for (int i = 1; i < count; i++) sArr[i] = sArr[i - 1] + Vector2.Distance(raw[i], raw[i - 1]);
+
+            List<HighwayPoint> pts = new List<HighwayPoint>(count);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 a = raw[Mathf.Max(i - 1, 0)];
+                Vector2 b = raw[Mathf.Min(i + 1, count - 1)];
+                Vector2 tan = b - a;
+                if (tan.sqrMagnitude < 1e-8f) tan = Vector2.up;
+                tan.Normalize();
+                pts.Add(new HighwayPoint
+                {
+                    Pos = raw[i],
+                    Tangent = tan,
+                    Right = new Vector2(tan.y, -tan.x),
+                    S = sArr[i],
+                    Height = 0f
+                });
+            }
+            cachedExtraCurves[curve] = pts;
+            return pts;
+        }
+
+        public static HighwayPoint EvaluateAlong(List<HighwayPoint> pts, float s)
+        {
+            if (s <= pts[0].S) return pts[0];
+            int last = pts.Count - 1;
+            if (s >= pts[last].S) return pts[last];
+            for (int i = 0; i < last; i++)
+            {
+                if (pts[i + 1].S < s) continue;
+                float span = Mathf.Max(1e-5f, pts[i + 1].S - pts[i].S);
+                float t = Mathf.Clamp01((s - pts[i].S) / span);
+                Vector2 pos = Vector2.Lerp(pts[i].Pos, pts[i + 1].Pos, t);
+                Vector2 tan = Vector2.Lerp(pts[i].Tangent, pts[i + 1].Tangent, t).normalized;
+                if (tan.sqrMagnitude < 1e-5f) tan = pts[i].Tangent;
+                return new HighwayPoint
+                {
+                    Pos = pos,
+                    Tangent = tan,
+                    Right = new Vector2(tan.y, -tan.x),
+                    S = s,
+                    Height = 0f
+                };
+            }
+            return pts[last];
+        }
+
+        // True when a rectangle comes within `clearance` metres of an extra curve centreline.
+        public static bool NearExtraCurve(int curve, float x0, float x1, float z0, float z1, float clearance)
+        {
+            List<HighwayPoint> pts = SampleExtraCurve(curve);
+            float c2 = clearance * clearance;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vector2 p = pts[i].Pos;
+                float dx = Mathf.Max(x0 - p.x, 0f, p.x - x1);
+                float dz = Mathf.Max(z0 - p.y, 0f, p.y - z1);
+                if (dx * dx + dz * dz < c2) return true;
+            }
+            return false;
+        }
+
+        public static bool NearForestTrack(float x, float z, float clearance)
+        {
+            return NearExtraCurve(CurveForest, x, x, z, z, clearance);
+        }
+
+        // ---- extra district predicates ----
+
+        static bool InRect(float x0, float x1, float z0, float z1, float rx0, float rx1, float rz0, float rz1)
+        {
+            return Mathf.Abs(x0 - rx0) < 0.6f && Mathf.Abs(x1 - rx1) < 0.6f &&
+                   Mathf.Abs(z0 - rz0) < 0.6f && Mathf.Abs(z1 - rz1) < 0.6f;
+        }
+
+        public static bool IsParkBlock(float x0, float x1, float z0, float z1)
+        {
+            return InRect(x0, x1, z0, z1, ParkXMin, ParkXMax, ParkZMin, ParkZMax);
+        }
+
+        public static bool IsSkateBlock(float x0, float x1, float z0, float z1)
+        {
+            return InRect(x0, x1, z0, z1, SkateXMin, SkateXMax, SkateZMin, SkateZMax);
+        }
+
+        public static bool IsAvenueBlock(float x0, float x1, float z0, float z1)
+        {
+            return InRect(x0, x1, z0, z1, AvenueXMin, AvenueXMax, AvenueZMin, AvenueZMax);
+        }
+
+        public static int PoiKindForBlock(float x0, float x1, float z0, float z1)
+        {
+            if (InRect(x0, x1, z0, z1, DinerXMin, DinerXMax, DinerZMin, DinerZMax)) return PoiDiner;
+            if (InRect(x0, x1, z0, z1, GasXMin, GasXMax, GasZMin, GasZMax)) return PoiGas;
+            if (InRect(x0, x1, z0, z1, MotelXMin, MotelXMax, MotelZMin, MotelZMax)) return PoiMotel;
+            if (InRect(x0, x1, z0, z1, WaterXMin, WaterXMax, WaterZMin, WaterZMax)) return PoiWaterTower;
+            return PoiNone;
+        }
+
+        // Alleys: every downtown tower block and a deterministic third of the deep suburb blocks.
+        public static bool HasAlley(float x0, float x1, float z0, float z1)
+        {
+            if (IsCityBlock(x0, x1, z0, z1)) return true;
+            if (z1 - z0 < 37.5f) return false;
+            int h = Mathf.Abs(Mathf.RoundToInt(x0) * 31 + Mathf.RoundToInt(z0) * 57);
+            return h % 3 == 0;
         }
 
         // ---- grid helpers (shared with police patrol / chase) ----

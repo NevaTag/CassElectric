@@ -80,7 +80,8 @@ namespace CassPrototype.EditorTools
             string[] names =
             {
                 "ROADS", "ROAD_MARKINGS", "SIDEWALKS", "HOUSES", "BUILDINGS",
-                "HIGHWAY", "HIGHWAY_MARKINGS", "BRIDGE", "RIVER", "OFFROAD", "PROPS"
+                "HIGHWAY", "HIGHWAY_MARKINGS", "BRIDGE", "RIVER", "OFFROAD", "PROPS",
+                "PARKS", "SKATE"
             };
             foreach (string n in names)
             {
@@ -125,8 +126,11 @@ namespace CassPrototype.EditorTools
             MeshData hwyMarks = new MeshData(1, origin);
             MeshData bridge = new MeshData(2, origin);
             MeshData river = new MeshData(1, origin);
+            MeshData parks = new MeshData(ParkSubCount, origin);
+            MeshData skate = new MeshData(SkateSubCount, origin);
 
             BuildRoads(roads, groundY);
+            BuildExtraRoads(roads, marks, groundY);
             BuildMarkings(marks, groundY);
             BuildBlocksSidewalks(sidewalks, groundY);
             BuildBlocksAndBuildings(buildings, houses, groundY, gb);
@@ -134,6 +138,8 @@ namespace CassPrototype.EditorTools
             BuildHighway(highway, hwyMarks, bridge, groundY);
             BuildRiver(river, groundY);
             Mesh offroadMesh = BuildOffroadMesh(groundY, origin);
+            BuildParkMesh(parks, groundY);
+            BuildSkateMesh(skate, groundY);
 
             // Street furniture + planting: the layer that turns empty roads and
             // pavements into a town you can recognise from the saddle.
@@ -176,6 +182,9 @@ namespace CassPrototype.EditorTools
             Material matPropGreen = MakeMat("ENV_PROP_CAR_GREEN", new Color(0.12f, 0.30f, 0.20f), 0.60f, false, Color.black);
             Material matPropYellow = MakeMat("ENV_PROP_CAR_YELLOW", new Color(0.80f, 0.62f, 0.10f), 0.62f, false, Color.black);
             Material matPropOrange2 = MakeMat("ENV_PROP_CAR_ORANGE", new Color(0.72f, 0.30f, 0.07f), 0.62f, false, Color.black);
+            Material matGrass = MakeMat("ENV_GRASS", new Color(0.21f, 0.36f, 0.18f), 0.08f, false, Color.black);
+            Material matPath = MakeMat("ENV_PATH", new Color(0.62f, 0.55f, 0.42f), 0.10f, false, Color.black);
+            Material matSkateConcrete = MakeMat("ENV_SKATE_CONCRETE", new Color(0.60f, 0.58f, 0.53f), 0.30f, false, Color.black);
 
             Material[] roadMats = { matAsphalt };
             Material[] markMats = { matMarking };
@@ -211,6 +220,11 @@ namespace CassPrototype.EditorTools
             Mesh riverMesh = SaveMesh(MeshFolder + "/RIVER.asset", river.ToMesh("RIVER"));
             offroadMesh = SaveMesh(MeshFolder + "/OFFROAD.asset", offroadMesh);
             Mesh propsMesh = SaveMesh(MeshFolder + "/PROPS.asset", props.ToMesh("PROPS"));
+            Mesh parksMesh = SaveMesh(MeshFolder + "/PARKS.asset", parks.ToMesh("PARKS"));
+            Mesh skateMesh = SaveMesh(MeshFolder + "/SKATE.asset", skate.ToMesh("SKATE"));
+
+            Material[] parkMats = { matGrass, matPath, matWater, matPropConcrete };
+            Material[] skateMats = { matSkateConcrete, matPropMetal, matPropWood };
 
             MakeMeshObject(mapT, "ROADS", roadsMesh, roadMats, true);
             MakeMeshObject(mapT, "ROAD_MARKINGS", marksMesh, markMats, false);
@@ -223,6 +237,8 @@ namespace CassPrototype.EditorTools
             MakeMeshObject(mapT, "RIVER", riverMesh, riverMats, false);
             MakeMeshObject(mapT, "OFFROAD", offroadMesh, offroadMats, true);
             MakeMeshObject(mapT, "PROPS", propsMesh, propMats, true);
+            MakeMeshObject(mapT, "PARKS", parksMesh, parkMats, true);
+            MakeMeshObject(mapT, "SKATE", skateMesh, skateMats, true);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
@@ -246,6 +262,9 @@ namespace CassPrototype.EditorTools
                       " bridgeBounds=" + bridgeMesh.bounds.size.ToString("0") +
                       " props(v=" + propsMesh.vertexCount + ",t=" + propsMesh.triangles.Length / 3 + ")" +
                       " propsBounds=" + propsMesh.bounds.size.ToString("0") +
+                      " parks(v=" + parks.VertexCount + ",t=" + parks.TriangleCount + ")" +
+                      " skate(v=" + skate.VertexCount + ",t=" + skate.TriangleCount + ")" +
+                      " parksBounds=" + parksMesh.bounds.size.ToString("0") + " skateBounds=" + skateMesh.bounds.size.ToString("0") +
                       " roadsX=" + RoadX.Length + " roadsZ=" + RoadZ.Length);
         }
 
@@ -783,7 +802,16 @@ namespace CassPrototype.EditorTools
                 float iz0 = bz0 + SidewalkW, iz1 = bz1 - SidewalkW;
                 // The spawn house owns its block; generated towers would sit inside it.
                 if (CassSpawnLayout.IsSpawnBlock(bx0, bx1, bz0, bz1)) continue;
-                // The boarded-up dealership owns the block east of the spawn lot.
+                // Parks, skate park, curved avenue, POIs and the boarded-up dealership own their blocks.
+                if (CassWorldLayout.IsParkBlock(bx0, bx1, bz0, bz1) ||
+                    CassWorldLayout.IsSkateBlock(bx0, bx1, bz0, bz1) ||
+                    CassWorldLayout.IsAvenueBlock(bx0, bx1, bz0, bz1)) continue;
+                int poi = CassWorldLayout.PoiKindForBlock(bx0, bx1, bz0, bz1);
+                if (poi != CassWorldLayout.PoiNone)
+                {
+                    BuildPoiShell(bld, groundY, poi);
+                    continue;
+                }
                 if (CassWorldLayout.IsDealershipBlock(bx0, bx1, bz0, bz1))
                 {
                     AddDealership(bld, groundY);
@@ -792,6 +820,7 @@ namespace CassPrototype.EditorTools
                 // Keep buildings off the curved parkway ribbon.
                 if (CassWorldLayout.ParkwayNearRect(bx0, bx1, bz0, bz1, CassWorldLayout.ParkwayClearance)) continue;
                 bool city = CassWorldLayout.IsCityBlock(bx0, bx1, bz0, bz1);
+                bool alley = CassWorldLayout.HasAlley(bx0, bx1, bz0, bz1);
 
                 if (CassWorldLayout.IsOldTownBlock(bx0, bx1, bz0, bz1))
                 {
@@ -809,10 +838,13 @@ namespace CassPrototype.EditorTools
                     {
                         float cx0 = ix0 + col * cellW, cx1 = cx0 + cellW;
                         float cz0 = iz0 + row * cellD, cz1 = cz0 + cellD;
-                        float w = Mathf.Min(Rand(rng, 9.6f, 11.6f), cellW - 1.2f);
-                        float d = Mathf.Min(Rand(rng, 9.6f, 11.6f), cellD - 1.2f);
-                        float jx = Mathf.Max(0f, (cellW - w) * 0.5f - 0.5f);
-                        float jz = Mathf.Max(0f, (cellD - d) * 0.5f - 0.5f);
+                        // Leave the mid-block alley lanes clear when this block has alleys.
+                        float wMax = alley ? cellW - 3.6f : cellW - 1.2f;
+                        float dMax = alley ? cellD - 3.6f : cellD - 1.2f;
+                        float w = Mathf.Min(Rand(rng, 9.6f, 11.6f), wMax);
+                        float d = Mathf.Min(Rand(rng, 9.6f, 11.6f), dMax);
+                        float jx = alley ? 0f : Mathf.Max(0f, (cellW - w) * 0.5f - 0.5f);
+                        float jz = alley ? 0f : Mathf.Max(0f, (cellD - d) * 0.5f - 0.5f);
                         float cx = (cx0 + cx1) * 0.5f + Rand(rng, -jx, jx);
                         float cz = (cz0 + cz1) * 0.5f + Rand(rng, -jz, jz);
                         int floors = 3 + rng.Next(6);
@@ -826,12 +858,13 @@ namespace CassPrototype.EditorTools
                     float rowX0 = ix0 + 0.6f, rowX1 = ix1 - 0.6f;
                     float blockDepth = bz1 - bz0;
                     HouseRowAlongX(hse, groundY, rng, rowX0, rowX1, bz1 - SidewalkW - Yard, +1);
-                    if (blockDepth >= 28f)
+                    if (blockDepth >= 27f)
                     {
                         HouseRowAlongX(hse, groundY, rng, rowX0, rowX1, bz0 + SidewalkW + Yard, -1);
                         float zLo = iz0 + Yard + 7.8f + 1.0f;
                         float zHi = iz1 - Yard - 7.8f - 1.0f;
-                        if (zHi - zLo > 5.4f)
+                        // Side rows are dropped when a rear alley cuts through the middle of the block.
+                        if (!alley && zHi - zLo > 5.4f)
                         {
                             HouseRowAlongZ(hse, groundY, rng, zLo, zHi, bx1 - SidewalkW - Yard, +1);
                             HouseRowAlongZ(hse, groundY, rng, zLo, zHi, bx0 + SidewalkW + Yard, -1);

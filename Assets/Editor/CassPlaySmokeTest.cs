@@ -3178,10 +3178,12 @@ namespace CassPrototype.EditorTools
             Cosmetics.ClearAll();
             Quests.ClearAll();
 
-            // ---- CITY MAP minimap HUD + remote player markers ----
-            Check(mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null,
-                "MINIMAP widget exists under HUD_CANVAS with map image, header and footer");
-            if (mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null && net != null)
+            // ---- VICINITY radar minimap + M full CITY MAP overlay + remote player markers ----
+            Check(mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null &&
+                  mini.fullMapRoot != null && mini.fullMapImage != null && mini.fullMapFooter != null && mini.fullMapHint != null,
+                "MINIMAP radar widget + M full-map overlay wired under HUD_CANVAS");
+            if (mini != null && mini.mapImage != null && mini.headerText != null && mini.footerText != null &&
+                mini.fullMapRoot != null && mini.fullMapImage != null && mini.fullMapFooter != null && mini.fullMapHint != null && net != null)
             {
                 RectTransform miniRt = (RectTransform)mini.transform;
                 Check(mini.transform.parent != null && mini.transform.parent.name == "HUD_CANVAS" &&
@@ -3193,97 +3195,240 @@ namespace CassPrototype.EditorTools
                 int panelIdx = roomPanelT != null ? roomPanelT.GetSiblingIndex() : int.MaxValue;
                 int pauseIdx = pauseT != null ? pauseT.GetSiblingIndex() : int.MaxValue;
                 Check(miniIdx < panelIdx && miniIdx < pauseIdx, "MINIMAP draws behind room/chat panels and pause menu sibling=" + miniIdx + " room=" + panelIdx + " pause=" + pauseIdx);
+                Transform fullMapT = mini.fullMapRoot.transform;
+                int fullIdx = fullMapT.GetSiblingIndex();
+                Check(fullMapT.parent == mini.transform.parent && fullIdx > miniIdx && fullIdx < panelIdx && fullIdx < pauseIdx,
+                    "FULLMAP overlay sits above radar HUD and behind room/chat + pause menu sibling=" + fullIdx);
+                Check(!mini.FullMapOpen && !mini.fullMapRoot.activeSelf, "FULLMAP overlay starts hidden until M");
                 Check(mini.player != null && mini.network != null && net.positionSource != null,
                     "MINIMAP wired to local player + CassNetwork wired to positionSource");
+                Check(mini.texWidth == 1024 && mini.texHeight == 578 && mini.radarSize == 320 &&
+                      Mathf.Approximately(mini.radarRadiusMeters, 70f),
+                    "MINIMAP raster 1024x578 + circular radar 320px at 70 m radius");
                 Check(mini.MapTexture != null && mini.mapImage.texture == mini.MapTexture &&
-                      mini.MapTexture.width == mini.texWidth && mini.MapTexture.height == mini.texHeight,
-                    "MINIMAP texture generated size=" + (mini.MapTexture != null ? mini.MapTexture.width + "x" + mini.MapTexture.height : "null"));
+                      mini.MapTexture.width == mini.radarSize && mini.MapTexture.height == mini.radarSize &&
+                      mini.MapTexture.width != mini.texWidth,
+                    "MINIMAP widget shows the 320x320 radar texture, not the full raster");
+                Check(mini.FullMapTexture != null && mini.fullMapImage.texture == mini.FullMapTexture &&
+                      mini.FullMapTexture.width == mini.texWidth && mini.FullMapTexture.height == mini.texHeight,
+                    "FULLMAP overlay is bound to the 1024x578 full raster");
+                Check(mini.headerText.text == "VICINITY" && mini.fullMapHint.text.Contains("M") && mini.fullMapHint.text.Contains("ESC"),
+                    "radar header VICINITY + full map M/ESC hint");
 
+                // Park the rider on a known road point so radar samples are deterministic, then put them back.
+                Vector3 prevPos = pc.transform.position;
+                pc.transform.position = new Vector3(20f, prevPos.y, -10f);
                 Invoke(miniUpdate, mini);
                 mini.Redraw();
                 Check(mini.RemoteMarkerCount == 0 && mini.TotalPlayers == 1 && mini.footerText.text == "SOLO",
                     "MINIMAP solo shows local rider only footer=" + mini.footerText.text + " total=" + mini.TotalPlayers);
 
-                // Static town: road pixel at (2,14) vs suburban block interior pixel at (20,50).
-                Color32 roadCol = Texel(mini.MapTexture, mini.WorldToTexture(2f, 14f));
-                Color32 blockCol = Texel(mini.MapTexture, mini.WorldToTexture(20f, 50f));
-                Check(roadCol.r >= 50 && roadCol.b >= 60 && blockCol.g > blockCol.r + 10 && blockCol.r < 40,
-                    "MINIMAP base map draws roads and blocks roadPx=" + roadCol + " blockPx=" + blockCol);
+                // Radar: transparent corners, orange rim, local rider arrow at centre, road + block terrain around the rider.
+                int radarC = mini.radarSize / 2;
+                Color32 radarCorner = Texel(mini.MapTexture, new Vector2(1f, 1f));
+                Color32 radarRim = Texel(mini.MapTexture, new Vector2(radarC, 4f));
+                Color32 radarCentre = Texel(mini.MapTexture, new Vector2(radarC, radarC));
+                Vector2 centerCheck = mini.WorldToRadar(pc.transform.position.x, pc.transform.position.z);
+                Check(radarCorner.a == 0 && Vector2.Distance(centerCheck, new Vector2(radarC, radarC)) < 0.6f,
+                    "MINIMAP radar has transparent corners and centres on the rider cornerA=" + radarCorner.a + " centre=" + centerCheck.ToString("0.0"));
+                int radarRimOrange = 0;
+                for (int y = 0; y < mini.radarSize; y++)
+                for (int x = 0; x < mini.radarSize; x++)
+                {
+                    Color32 p = Texel(mini.MapTexture, new Vector2(x, y));
+                    if (p.a == 255 && p.r > 240 && p.g > 110 && p.g < 150 && p.b < 60) radarRimOrange++;
+                }
+                Check(radarRimOrange > 500,
+                    "MINIMAP radar rim is lit orange rimPx=" + radarRimOrange);
+                bool orangeArrow = false;
+                for (int dy = -16; dy <= 16 && !orangeArrow; dy++)
+                for (int dx = -16; dx <= 16 && !orangeArrow; dx++)
+                {
+                    int px = Mathf.Clamp(radarC + dx, 0, mini.radarSize - 1), py = Mathf.Clamp(radarC + dy, 0, mini.radarSize - 1);
+                    Color32 c = Texel(mini.MapTexture, new Vector2(px, py));
+                    if (c.r > 240 && c.g > 105 && c.g < 140 && c.b < 40) orangeArrow = true;
+                }
+                Check(radarCentre.a > 200 && radarCentre.r > 230 && radarCentre.g > 200 && radarCentre.b > 200 && orangeArrow,
+                    "MINIMAP radar local rider arrow sits at centre px=" + radarCentre + " orange=" + orangeArrow);
+                Color32 radarRoad = Texel(mini.MapTexture, mini.WorldToRadar(10f, -13f));
+                Color32 radarBlock = Texel(mini.MapTexture, mini.WorldToRadar(20f, 0f));
+                Check(radarRoad.a == 255 && radarRoad.r >= 45 && radarRoad.r <= 85 && radarRoad.b >= 60 && radarRoad.b > radarRoad.g &&
+                      radarBlock.a == 255 && radarBlock.r > 100 && radarBlock.r > radarBlock.b + 40,
+                    "MINIMAP radar terrain samples nearby asphalt + spawn block roof roadPx=" + radarRoad + " blockPx=" + radarBlock);
 
-                // Expanded map: extents cover the ground slab, river shows blue, highway curve is asphalt.
+                // M toggles the full city map; ESC closes the full map before pause can fire.
+                Step(1, new KeyboardState(Key.M));
+                Invoke(miniUpdate, mini);
+                Step(1, new KeyboardState());
+                Invoke(miniUpdate, mini);
+                Check(mini.FullMapOpen && mini.fullMapRoot.activeSelf && mini.fullMapImage.texture == mini.FullMapTexture,
+                    "M key opens the full CITY MAP overlay");
+                Step(1, new KeyboardState(Key.M));
+                Invoke(miniUpdate, mini);
+                Step(1, new KeyboardState());
+                Invoke(miniUpdate, mini);
+                Check(!mini.FullMapOpen && !mini.fullMapRoot.activeSelf, "M key closes the full CITY MAP overlay");
+                mini.SetFullMapOpen(true);
+                mini.Redraw();
+                Check(mini.FullMapOpen && CassMinimap.AnyFullMapOpen && mini.fullMapImage.texture == mini.FullMapTexture,
+                    "SetFullMapOpen(true) shows the overlay and exposes AnyFullMapOpen");
+                MethodInfo pauseUpdate = typeof(PauseMenu).GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
+                Step(1, new KeyboardState(Key.Escape));
+                if (pauseUpdate != null) pauseUpdate.Invoke(pause, null);
+                Step(1, new KeyboardState());
+                if (pauseUpdate != null) pauseUpdate.Invoke(pause, null);
+                Check(pauseUpdate != null && !mini.FullMapOpen && !CassMinimap.AnyFullMapOpen && !PauseMenu.IsPaused,
+                    "ESC closes the full map before pause and leaves gameplay unpaused");
+                mini.SetFullMapOpen(true);
+                mini.Redraw();
+
+                // Full city raster (1024x578): roads, blocks, river, curved highways, bridges, offroad hills.
                 Check(Mathf.Approximately(mini.worldMinX, CassWorldLayout.GroundXMin) && Mathf.Approximately(mini.worldMaxX, CassWorldLayout.GroundXMax) &&
                       Mathf.Approximately(mini.worldMinZ, CassWorldLayout.GroundZMin) && Mathf.Approximately(mini.worldMaxZ, CassWorldLayout.GroundZMax) &&
-                      mini.texWidth == 720 && mini.texHeight == 406,
+                      mini.texWidth == 1024 && mini.texHeight == 578,
                     "MINIMAP extents match expanded world tex=" + mini.texWidth + "x" + mini.texHeight);
-                Color32 riverCol = Texel(mini.MapTexture, mini.WorldToTexture(213f, 0f));
-                Check(riverCol.b > riverCol.r + 40 && riverCol.b > 90, "MINIMAP draws the river east of the grid riverPx=" + riverCol);
+                Texture2D fullTex = mini.FullMapTexture;
+                Color32 roadCol = Texel(fullTex, mini.WorldToTexture(2f, 14f));
+                Color32 blockCol = Texel(fullTex, mini.WorldToTexture(20f, 80f));
+                Check(roadCol.r >= 50 && roadCol.b >= 60 && blockCol.g > blockCol.r + 10 && blockCol.r < 45,
+                    "FULLMAP draws roads and suburban blocks roadPx=" + roadCol + " blockPx=" + blockCol);
+                Color32 riverCol = Texel(fullTex, mini.WorldToTexture(213f, 0f));
+                Check(riverCol.b > riverCol.r + 40 && riverCol.b > 90, "FULLMAP draws the river east of the grid riverPx=" + riverCol);
                 List<CassWorldLayout.HighwayPoint> hwPts = CassWorldLayout.SampleHighway();
                 CassWorldLayout.HighwayPoint hwMid = CassWorldLayout.EvaluateHighway(hwPts, 200f);
-                Color32 hwCol = Texel(mini.MapTexture, mini.WorldToTexture(hwMid.Pos.x, hwMid.Pos.y));
-                Check(hwCol.r >= 50 && hwCol.b >= 60 && hwCol.b > hwCol.g, "MINIMAP draws the highway curve at s=200 (" + hwMid.Pos.x.ToString("0") + "," + hwMid.Pos.y.ToString("0") + ") px=" + hwCol);
+                CassWorldLayout.HighwayPoint hwMidOff = new CassWorldLayout.HighwayPoint { Pos = hwMid.Pos + hwMid.Right * 2.6f };
+                Color32 hwCol = Texel(fullTex, mini.WorldToTexture(hwMidOff.Pos.x, hwMidOff.Pos.y));
+                Check(hwCol.r >= 50 && hwCol.b >= 60 && hwCol.b > hwCol.g, "FULLMAP draws the highway curve at s=200 (" + hwMidOff.Pos.x.ToString("0") + "," + hwMidOff.Pos.y.ToString("0") + ") px=" + hwCol);
                 CassWorldLayout.HighwayPoint brMid = CassWorldLayout.EvaluateHighway(hwPts, 98f);
-                Color32 brCol = Texel(mini.MapTexture, mini.WorldToTexture(brMid.Pos.x, brMid.Pos.y));
-                Check(brCol.r >= 50 && brCol.b >= 60, "MINIMAP draws the bridge crossing the river at s=98 (" + brMid.Pos.x.ToString("0") + "," + brMid.Pos.y.ToString("0") + ") px=" + brCol);
+                Color32 brCol = Texel(fullTex, mini.WorldToTexture(brMid.Pos.x, brMid.Pos.y));
+                Check(brCol.r >= 50 && brCol.b >= 60, "FULLMAP draws the bridge crossing the river at s=98 (" + brMid.Pos.x.ToString("0") + "," + brMid.Pos.y.ToString("0") + ") px=" + brCol);
 
                 // Long straight highway: outbound leg, hairpin, return leg and river viaduct all rastered.
                 List<CassWorldLayout.HighwayPoint> miniLpts = CassWorldLayout.SampleLongHighway();
                 float miniLtotal = miniLpts[miniLpts.Count - 1].S;
                 CassWorldLayout.HighwayPoint lOut = CassWorldLayout.EvaluateLongHighway(miniLpts, 300f);
                 CassWorldLayout.HighwayPoint lPixOut = new CassWorldLayout.HighwayPoint { Pos = lOut.Pos + lOut.Right * 2.6f };
-                Color32 lOutCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixOut.Pos.x, lPixOut.Pos.y));
+                Color32 lOutCol = Texel(fullTex, mini.WorldToTexture(lPixOut.Pos.x, lPixOut.Pos.y));
                 Check(lOutCol.r >= 45 && lOutCol.b >= 60 && lOutCol.b > lOutCol.g,
-                    "MINIMAP draws long highway outbound leg at (" + lPixOut.Pos.x.ToString("0") + "," + lPixOut.Pos.y.ToString("0") + ") px=" + lOutCol);
+                    "FULLMAP draws long highway outbound leg at (" + lPixOut.Pos.x.ToString("0") + "," + lPixOut.Pos.y.ToString("0") + ") px=" + lOutCol);
                 CassWorldLayout.HighwayPoint lRet = CassWorldLayout.EvaluateLongHighway(miniLpts, 800f);
                 CassWorldLayout.HighwayPoint lPixRet = new CassWorldLayout.HighwayPoint { Pos = lRet.Pos + lRet.Right * 2.6f };
-                Color32 lRetCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixRet.Pos.x, lPixRet.Pos.y));
+                Color32 lRetCol = Texel(fullTex, mini.WorldToTexture(lPixRet.Pos.x, lPixRet.Pos.y));
                 Check(lRetCol.r >= 45 && lRetCol.b >= 60 && lRetCol.b > lRetCol.g,
-                    "MINIMAP draws long highway return leg at (" + lPixRet.Pos.x.ToString("0") + "," + lPixRet.Pos.y.ToString("0") + ") px=" + lRetCol);
+                    "FULLMAP draws long highway return leg at (" + lPixRet.Pos.x.ToString("0") + "," + lPixRet.Pos.y.ToString("0") + ") px=" + lRetCol);
                 CassWorldLayout.HighwayPoint lApex = CassWorldLayout.EvaluateLongHighway(miniLpts, miniLtotal * 0.5f);
                 CassWorldLayout.HighwayPoint lPixApex = new CassWorldLayout.HighwayPoint { Pos = lApex.Pos + lApex.Right * 2.2f };
-                Color32 lApexCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixApex.Pos.x, lPixApex.Pos.y));
+                Color32 lApexCol = Texel(fullTex, mini.WorldToTexture(lPixApex.Pos.x, lPixApex.Pos.y));
                 Check(lApex.Pos.x > 675f && lApexCol.r >= 45 && lApexCol.b >= 60,
-                    "MINIMAP draws the 180 hairpin at (" + lApex.Pos.x.ToString("0") + "," + lApex.Pos.y.ToString("0") + ") px=" + lApexCol);
+                    "FULLMAP draws the 180 hairpin at (" + lApex.Pos.x.ToString("0") + "," + lApex.Pos.y.ToString("0") + ") px=" + lApexCol);
                 CassWorldLayout.HighwayPoint lViaduct = CassWorldLayout.EvaluateLongHighway(miniLpts, 85f);
                 CassWorldLayout.HighwayPoint lPixViaduct = new CassWorldLayout.HighwayPoint { Pos = lViaduct.Pos + lViaduct.Right * 7.2f };
-                Color32 lViaductCol = Texel(mini.MapTexture, mini.WorldToTexture(lPixViaduct.Pos.x, lPixViaduct.Pos.y));
+                Color32 lViaductCol = Texel(fullTex, mini.WorldToTexture(lPixViaduct.Pos.x, lPixViaduct.Pos.y));
                 Check(lViaductCol.r >= 130 && lViaductCol.g >= 130 && lViaductCol.b >= 140,
-                    "MINIMAP draws long highway river viaduct in bridge colour at (" + lViaduct.Pos.x.ToString("0") + "," + lViaduct.Pos.y.ToString("0") + ") px=" + lViaductCol);
+                    "FULLMAP draws long highway river viaduct in bridge colour at (" + lViaduct.Pos.x.ToString("0") + "," + lViaduct.Pos.y.ToString("0") + ") px=" + lViaductCol);
 
                 // Bumpy offroad bowl: low green edges and high tan hilltops.
-                Color32 offLowCol = Texel(mini.MapTexture, mini.WorldToTexture(430f, -78f));
-                Color32 offHighCol = Texel(mini.MapTexture, mini.WorldToTexture(476f, -48f));
+                Color32 offLowCol = Texel(fullTex, mini.WorldToTexture(430f, -78f));
+                Color32 offHighCol = Texel(fullTex, mini.WorldToTexture(476f, -48f));
                 Check(offLowCol.g > offLowCol.r && offLowCol.b < offLowCol.g - 15 &&
                       offHighCol.r > 100 && offHighCol.r > offHighCol.g && offHighCol.g > offHighCol.b + 20 && offHighCol.r > offLowCol.r + 30,
-                    "MINIMAP draws offroad hillshade low=" + offLowCol + " high=" + offHighCol);
+                    "FULLMAP draws offroad hillshade low=" + offLowCol + " high=" + offHighCol);
 
-                // Remote player event -> stored -> marker stamped at the right spot.
-                // Stamped away from the house so the local rider's marker can't overlap it.
+                // New districts: park, skate park, curved ribbons, alleys, unique POIs and forest.
+                Color32 parkGrass = Texel(fullTex, mini.WorldToTexture(-22f, 5f));
+                Color32 parkPath = Texel(fullTex, mini.WorldToTexture(-18f, 6f));
+                Color32 parkPond = Texel(fullTex, mini.WorldToTexture(-10.5f, 17f));
+                Color32 parkFountain = Texel(fullTex, mini.WorldToTexture(-18f, 10f));
+                Check(parkGrass.g > parkGrass.r + 15 && parkGrass.g > parkGrass.b + 15 &&
+                      parkPath.r > parkPath.g && parkPath.g > parkPath.b && parkPath.r > 110 &&
+                      parkPond.b > parkPond.g && parkPond.g > parkPond.r && parkFountain.b > parkFountain.g,
+                    "FULLMAP draws park grass, cross paths, pond and fountain grass=" + parkGrass + " path=" + parkPath + " pond=" + parkPond + " fountain=" + parkFountain);
+                Color32 skateBowlPx = Texel(fullTex, mini.WorldToTexture(-58f, 6.5f));
+                Color32 skateInnerPx = Texel(fullTex, mini.WorldToTexture(-58f, 10f));
+                Color32 skatePlazaPx = Texel(fullTex, mini.WorldToTexture(-68f, 15f));
+                Check(skateBowlPx.r > 95 && skateBowlPx.r < 140 && Mathf.Abs(skateBowlPx.r - skateBowlPx.g) < 15 && skateBowlPx.r > skateBowlPx.b + 8 &&
+                      skateInnerPx.r > 145 && Mathf.Abs(skateInnerPx.r - skateInnerPx.g) < 12 && skateInnerPx.r > skateInnerPx.b &&
+                      skatePlazaPx.r > 145 && skatePlazaPx.g > 140,
+                    "FULLMAP draws skate bowl, inner transition and plaza bowl=" + skateBowlPx + " inner=" + skateInnerPx + " plaza=" + skatePlazaPx);
+                Color32 aveGrass = Texel(fullTex, mini.WorldToTexture(112f, 149f));
+                Check(aveGrass.g > aveGrass.r + 15 && aveGrass.g > aveGrass.b + 15,
+                    "FULLMAP draws the curved-avenue block interior as park green px=" + aveGrass);
+                int extraCurveHits = 0;
+                for (int c = 0; c < CassWorldLayout.ExtraCurveCount; c++)
+                {
+                    List<CassWorldLayout.HighwayPoint> cp = CassWorldLayout.SampleExtraCurve(c);
+                    CassWorldLayout.HighwayPoint cm = CassWorldLayout.EvaluateAlong(cp, cp[cp.Count - 1].S * 0.5f);
+                    Color32 cc = Texel(fullTex, mini.WorldToTexture(cm.Pos.x + cm.Right.x * 2f, cm.Pos.y + cm.Right.y * 2f));
+                    if (cc.r >= 45 && cc.r <= 85 && cc.b >= 60 && cc.b > cc.g) extraCurveHits++;
+                }
+                Check(extraCurveHits == CassWorldLayout.ExtraCurveCount,
+                    "FULLMAP draws all " + CassWorldLayout.ExtraCurveCount + " extra curved ribbons (parkway, forest road, avenue) hits=" + extraCurveHits);
+                Check(CassWorldLayout.HasAlley(-32f, -4f, -44f, -16f), "alley layout predicate flags the downtown service block");
+                Color32 alleyPx = Texel(fullTex, mini.WorldToTexture(-18f, -30f));
+                Check(Mathf.Abs(alleyPx.r - 44) <= 6 && Mathf.Abs(alleyPx.g - 44) <= 6 && Mathf.Abs(alleyPx.b - 48) <= 6,
+                    "FULLMAP draws downtown service alleys in alley grey px=" + alleyPx);
+
+                Color32 dinerRoof = Texel(fullTex, mini.WorldToTexture(22f, 55.8f));
+                Color32 gasCanopy = Texel(fullTex, mini.WorldToTexture(62f, 50f));
+                Color32 gasStore = Texel(fullTex, mini.WorldToTexture(70f, 50f));
+                Color32 motelRoof = Texel(fullTex, mini.WorldToTexture(100f, -37f));
+                Color32 towerPx = Texel(fullTex, mini.WorldToTexture(-98f, -270f));
+                Check(dinerRoof.r > 100 && dinerRoof.r < 145 && dinerRoof.g > 55 && dinerRoof.g < 95 && dinerRoof.b < 65 && dinerRoof.r > dinerRoof.g &&
+                      gasCanopy.r > 100 && gasCanopy.r < 145 && gasCanopy.g > 55 && gasCanopy.g < 95 && gasCanopy.b < 65 &&
+                      gasStore.r > 160 && gasStore.g > 100 && gasStore.r > gasStore.g && gasStore.g > gasStore.b &&
+                      motelRoof.r > 160 && motelRoof.g > 100 && motelRoof.r > motelRoof.g && motelRoof.g > motelRoof.b &&
+                      towerPx.r > 160 && towerPx.g > 100 && towerPx.r > towerPx.g && towerPx.g > towerPx.b,
+                    "FULLMAP draws diner/gas/motel/water-tower POI footprints diner=" + dinerRoof + " canopy=" + gasCanopy + " store=" + gasStore + " motel=" + motelRoof + " tower=" + towerPx);
+                Color32 forestFloor = Texel(fullTex, mini.WorldToTexture(400f, 60f));
+                Color32 forestClearing = Texel(fullTex, mini.WorldToTexture(663f, 203f));
+                Check(forestFloor.g > forestFloor.r + 12 && forestFloor.g > forestFloor.b + 8 &&
+                      forestClearing.r > 85 && forestClearing.g > 75 && forestClearing.b > 45 && forestClearing.r > forestClearing.b + 20,
+                    "FULLMAP draws forest canopy/floor and the clearing forest=" + forestFloor + " clearing=" + forestClearing);
+
+                Check(mini.fullMapFooter.text.Contains("SOLO") && mini.fullMapFooter.text.Contains("LOCAL RIDER"),
+                    "FULLMAP footer reports solo local rider footer=" + mini.fullMapFooter.text);
+                Color32 fullLocal = Texel(fullTex, mini.WorldToTexture(pc.transform.position.x, pc.transform.position.z));
+                Check(fullLocal.r > 220 && fullLocal.g > 220 && fullLocal.b > 195,
+                    "FULLMAP stamps the local rider arrow on the raster px=" + fullLocal);
+
+                // Remote player event -> stored -> markers on both the full raster and the radar window.
+                // Placed near the rider so it lands inside radar range and never hides under the centre arrow.
+                float nearX = pc.transform.position.x + 12f, nearZ = pc.transform.position.z + 10f;
                 Hashtable posData = new Hashtable();
-                posData["x"] = 60f; posData["y"] = 0.21f; posData["z"] = 40f; posData["yaw"] = 45f;
+                posData["x"] = nearX; posData["y"] = 0.21f; posData["z"] = nearZ; posData["yaw"] = 45f;
                 InvokeArgs(netHandlePosition, net, 77, posData);
-                Check(net.RemotePlayers.Count == 1 && Vector3.Distance(net.RemotePlayers[0].Position, new Vector3(60f, 0.21f, 40f)) < 0.001f &&
+                Check(net.RemotePlayers.Count == 1 && Vector3.Distance(net.RemotePlayers[0].Position, new Vector3(nearX, 0.21f, nearZ)) < 0.001f &&
                       net.RemotePlayers[0].ActorNumber == 77,
                     "CassNetwork stores remote rider from position event actor=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].ActorNumber.ToString() : "none") +
                     " nick=" + (net.RemotePlayers.Count > 0 ? net.RemotePlayers[0].NickName : "-"));
                 mini.Redraw();
-                Color32 rpCol = Texel(mini.MapTexture, mini.WorldToTexture(60f, 40f));
-                Check(mini.RemoteMarkerCount == 1 && mini.TotalPlayers == 2 && mini.footerText.text == "PLAYERS: 2",
-                    "MINIMAP shows 1 other player footer=" + mini.footerText.text + " total=" + mini.TotalPlayers);
-                Check(rpCol.b > 220 && rpCol.g > 180 && rpCol.r < 140, "MINIMAP remote marker drawn at its world position colour=" + rpCol);
-                Color32 farCol = Texel(mini.MapTexture, mini.WorldToTexture(70f, 60f));
-                Check(!(farCol.b > 220 && farCol.g > 180 && farCol.r < 140), "MINIMAP marker only stamped at the remote position farPx=" + farCol);
+                Vector2 nearFull = mini.WorldToTexture(nearX, nearZ);
+                Color32 remoteFull = Texel(fullTex, nearFull);
+                Color32 remoteRadar = Texel(mini.MapTexture, mini.WorldToRadar(nearX, nearZ));
+                Check(mini.RemoteMarkerCount == 1 && mini.TotalPlayers == 2 && mini.footerText.text == "PLAYERS: 2" &&
+                      mini.fullMapFooter.text.Contains("PLAYERS: 2") && mini.fullMapFooter.text.Contains("NEARBY + REMOTE RIDERS"),
+                    "MINIMAP + FULLMAP show 1 other player footer=" + mini.footerText.text + " total=" + mini.TotalPlayers + " full=" + mini.fullMapFooter.text);
+                Check(remoteFull.b > 210 && remoteFull.g > 170 && remoteFull.r < 150 &&
+                      remoteRadar.b > 210 && remoteRadar.g > 170 && remoteRadar.r < 150,
+                    "MINIMAP marks remote rider on full raster + radar fullPx=" + remoteFull + " radarPx=" + remoteRadar);
+                Color32 farCol = Texel(fullTex, mini.WorldToTexture(nearX + 15f, nearZ + 12f));
+                Check(!(farCol.b > 210 && farCol.g > 170 && farCol.r < 150),
+                    "MINIMAP marker only stamped at the remote position farPx=" + farCol);
 
-                // Second event from same actor moves the dot, no duplicate and no ghost.
+                // Second event from same actor moves the dot, no duplicate and restores the old pixel.
+                float moveX = pc.transform.position.x - 10f, moveZ = pc.transform.position.z - 8f;
                 posData = new Hashtable();
-                posData["x"] = 30f; posData["y"] = 0.2f; posData["z"] = 20f; posData["yaw"] = 10f;
+                posData["x"] = moveX; posData["y"] = 0.2f; posData["z"] = moveZ; posData["yaw"] = 10f;
                 InvokeArgs(netHandlePosition, net, 77, posData);
                 mini.Redraw();
-                Color32 movedCol = Texel(mini.MapTexture, mini.WorldToTexture(30f, 20f));
-                Color32 oldCol = Texel(mini.MapTexture, mini.WorldToTexture(12f, -6f));
+                Color32 movedFull = Texel(fullTex, mini.WorldToTexture(moveX, moveZ));
+                Color32 oldFull = Texel(fullTex, nearFull);
+                Color32 newRadar = Texel(mini.MapTexture, mini.WorldToRadar(moveX, moveZ));
+                Color32 oldRadar = Texel(mini.MapTexture, mini.WorldToRadar(nearX, nearZ));
                 Check(net.RemotePlayers.Count == 1 && mini.RemoteMarkerCount == 1 &&
-                      movedCol.b > 220 && movedCol.g > 180 && movedCol.r < 140 &&
-                      !(oldCol.b > 220 && oldCol.g > 180 && oldCol.r < 140),
-                    "MINIMAP moves remote marker with the player, old spot restored movedCol=" + movedCol + " oldCol=" + oldCol);
+                      movedFull.b > 210 && movedFull.g > 170 && movedFull.r < 150 && newRadar.b > 210 && newRadar.g > 170 && newRadar.r < 150 &&
+                      !(oldFull.b > 210 && oldFull.g > 170 && oldFull.r < 150) && !(oldRadar.b > 210 && oldRadar.g > 170 && oldRadar.r < 150),
+                    "MINIMAP moves remote marker on both views and restores old spot moved=" + movedFull + " old=" + oldFull + " radar=" + newRadar);
 
                 // Garbage packets ignored.
                 Hashtable bad = new Hashtable();
@@ -3291,11 +3436,21 @@ namespace CassPrototype.EditorTools
                 InvokeArgs(netHandlePosition, net, 78, bad);
                 Check(net.RemotePlayers.Count == 1, "CassNetwork rejects NaN position packets count=" + net.RemotePlayers.Count);
 
-                // Offline Update must not throw and clears room markers; minimap returns to solo.
+                // Offline Update must not throw and clears room markers; both maps return to solo.
                 Invoke(netUpdate, net);
                 mini.Redraw();
-                Check(net.RemotePlayers.Count == 0 && mini.RemoteMarkerCount == 0 && mini.TotalPlayers == 1 && mini.footerText.text == "SOLO",
+                Check(net.RemotePlayers.Count == 0 && mini.RemoteMarkerCount == 0 && mini.TotalPlayers == 1 && mini.footerText.text == "SOLO" &&
+                      mini.fullMapFooter.text.Contains("SOLO") && mini.fullMapFooter.text.Contains("LOCAL RIDER"),
                     "CassNetwork.Update offline clears remote markers and MINIMAP returns to solo");
+                Color32 restoredFull = Texel(fullTex, nearFull);
+                Check(!(restoredFull.b > 210 && restoredFull.g > 170 && restoredFull.r < 150),
+                    "FULLMAP clears remote marker when the rider leaves px=" + restoredFull);
+
+                mini.SetFullMapOpen(false);
+                Check(!mini.FullMapOpen && !mini.fullMapRoot.activeSelf && !CassMinimap.AnyFullMapOpen,
+                    "FULLMAP overlay closes cleanly back to the circular radar");
+                pc.transform.position = prevPos;
+                mini.Redraw();
             }
 
             // ---- map environment: roads, pavements, houses, buildings under Map ----
@@ -3325,9 +3480,9 @@ namespace CassPrototype.EditorTools
                 float expectRoadD = CassWorldLayout.RoadZ[roadRows - 1] - CassWorldLayout.RoadZ[0] + CassWorldLayout.RoadHalf * 2f;
                 Bounds roadBounds = roadsMf.sharedMesh.bounds;
                 Check(Mathf.Approximately(CassWorldLayout.RoadHalf, 6f) &&
-                      roadBounds.size.x >= expectRoadW - 0.5f && roadBounds.size.x <= expectRoadW + 40f &&
+                      roadBounds.size.x >= expectRoadW - 0.5f && roadBounds.size.x <= expectRoadW + 700f &&
                       Mathf.Abs(roadBounds.size.z - expectRoadD) < 0.5f,
-                    "ROADS widened to half-width " + CassWorldLayout.RoadHalf + " m (plus parkway) bounds=" + roadBounds.size.ToString("0.0") +
+                    "ROADS widened to half-width " + CassWorldLayout.RoadHalf + " m (plus parkway + forest road) bounds=" + roadBounds.size.ToString("0.0") +
                     " expect=" + expectRoadW.ToString("0.0") + "x" + expectRoadD.ToString("0.0"));
                 RaycastHit wideRoadHit;
                 bool hitWideRoad = Physics.Raycast(new Vector3(7.5f, 2f, -30f), Vector3.down, out wideRoadHit, 6f, ~0, QueryTriggerInteraction.Ignore);
@@ -3370,9 +3525,9 @@ namespace CassPrototype.EditorTools
                       Mathf.Approximately(CassWorldLayout.GroundZMin, -400f) && Mathf.Approximately(CassWorldLayout.GroundZMax, 266f),
                     "grid + ground extents follow the expanded roads grid=" + CassWorldLayout.GridXMin + ".." + CassWorldLayout.GridXMax +
                     " x " + CassWorldLayout.GridZMin + ".." + CassWorldLayout.GridZMax);
-                Check(roadBounds.size.x >= expectRoadW - 0.5f && roadBounds.size.x <= expectRoadW + 40f &&
+                Check(roadBounds.size.x >= expectRoadW + 300f && roadBounds.size.x <= expectRoadW + 700f &&
                       Mathf.Abs(roadBounds.size.z - expectRoadD) < 0.6f,
-                    "ROADS mesh bounds cover grid + curved parkway bounds=" + roadBounds.size.ToString("0.0"));
+                    "ROADS mesh bounds cover grid + curved parkway + forest road bounds=" + roadBounds.size.ToString("0.0"));
                 Check(hb.size.x > 600f && hb.size.z > 500f,
                     "HOUSES outer rows grew with the grid bounds=" + hb.size.ToString("0"));
                 Transform groundCube = mapT.Find("Cube");
@@ -3488,6 +3643,90 @@ namespace CassPrototype.EditorTools
                     Check(propNames[0] == "ENV_PROP_METAL" && propNames[5] == "ENV_PROP_SIGN" && propNames[10] == "ENV_PROP_CHROME" &&
                           propNames[11] == "ENV_PROP_CAR_WHITE" && propNames[17] == "ENV_PROP_CAR_ORANGE",
                         "PROPS submesh material order keeps the 18-slot car atlas (metal, lamp, ..., orange at 17)");
+                }
+
+                // ---- new map variety: PARKS + SKATE meshes, materials, colliders, curve ribbons, POI signs ----
+                Transform tParks = mapT.Find("PARKS");
+                Transform tSkate = mapT.Find("SKATE");
+                MeshFilter parksMf = tParks != null ? tParks.GetComponent<MeshFilter>() : null;
+                MeshFilter skateMf = tSkate != null ? tSkate.GetComponent<MeshFilter>() : null;
+                MeshRenderer parksMr = tParks != null ? tParks.GetComponent<MeshRenderer>() : null;
+                MeshRenderer skateMr = tSkate != null ? tSkate.GetComponent<MeshRenderer>() : null;
+                Check(parksMf != null && parksMf.sharedMesh != null && parksMr != null && parksMr.sharedMaterials.Length == 4 &&
+                      tParks.GetComponent<MeshCollider>() != null && tParks.GetComponent<MeshCollider>().sharedMesh == parksMf.sharedMesh &&
+                      skateMf != null && skateMf.sharedMesh != null && skateMr != null && skateMr.sharedMaterials.Length == 3 &&
+                      tSkate.GetComponent<MeshCollider>() != null && tSkate.GetComponent<MeshCollider>().sharedMesh == skateMf.sharedMesh,
+                    "Map has PARKS (4 mats) + SKATE (3 mats) meshes + MeshColliders");
+                if (parksMf != null && parksMf.sharedMesh != null && skateMf != null && skateMf.sharedMesh != null &&
+                    parksMr != null && skateMr != null)
+                {
+                    Bounds parkB = parksMf.sharedMesh.bounds, skateB = skateMf.sharedMesh.bounds;
+                    Vector3 mapPos = mapT.position;
+                    float parkWMinX = mapPos.x + parkB.min.x, parkWMaxX = mapPos.x + parkB.max.x, parkWMaxY = mapPos.y + parkB.max.y;
+                    float skateWMinX = mapPos.x + skateB.min.x, skateWMaxX = mapPos.x + skateB.max.x;
+                    float skateWMinZ = mapPos.z + skateB.min.z, skateWMaxZ = mapPos.z + skateB.max.z, skateWMaxY = mapPos.y + skateB.max.y;
+                    Check(parksMf.sharedMesh.vertexCount > 400 && parksMf.sharedMesh.triangles.Length / 3 > 150 &&
+                          parkB.size.x > 22f && parkB.size.x < 26f && parkB.size.z > 22f && parkB.size.z < 26f &&
+                          parkWMaxY > groundY + 1.8f && parkWMinX >= CassWorldLayout.ParkXMin - 0.1f && parkWMaxX <= CassWorldLayout.ParkXMax + 0.1f,
+                        "PARKS mesh spans the central park block with fountain/fountain pedestal verts=" + parksMf.sharedMesh.vertexCount + " bounds=" + parkB.size.ToString("0.0") + " maxY=" + parkWMaxY.ToString("0.00"));
+                    Check(skateMf.sharedMesh.vertexCount > 250 && skateMf.sharedMesh.triangles.Length / 3 > 200 &&
+                          skateB.size.x > 18f && skateB.size.z > 18f && skateWMaxY > groundY + 2.0f &&
+                          skateWMinX >= CassWorldLayout.SkateXMin - 0.1f && skateWMaxX <= CassWorldLayout.SkateXMax + 0.1f &&
+                          skateWMinZ >= CassWorldLayout.SkateZMin - 0.1f && skateWMaxZ <= CassWorldLayout.SkateZMax + 0.1f,
+                        "SKATE mesh spans the skate block with bowl/ramps/rail verts=" + skateMf.sharedMesh.vertexCount + " bounds=" + skateB.size.ToString("0.0") + " maxY=" + skateWMaxY.ToString("0.00"));
+                    string[] parkMatNames = new string[4];
+                    for (int i = 0; i < 4; i++) parkMatNames[i] = parksMr.sharedMaterials[i] != null ? parksMr.sharedMaterials[i].name : "";
+                    string[] skateMatNames = new string[3];
+                    for (int i = 0; i < 3; i++) skateMatNames[i] = skateMr.sharedMaterials[i] != null ? skateMr.sharedMaterials[i].name : "";
+                    Check(parkMatNames[0] == "ENV_GRASS" && parkMatNames[1] == "ENV_PATH" && parkMatNames[2] == "ENV_WATER" && parkMatNames[3] == "ENV_PROP_CONCRETE" &&
+                          skateMatNames[0] == "ENV_SKATE_CONCRETE" && skateMatNames[1] == "ENV_PROP_METAL" && skateMatNames[2] == "ENV_PROP_WOOD",
+                        "PARKS/SKATE material slots (" + string.Join(",", parkMatNames) + " | " + string.Join(",", skateMatNames) + ")");
+                    Check(parksMr.sharedMaterials[0].mainTexture != null && parksMr.sharedMaterials[1].mainTexture != null &&
+                          skateMr.sharedMaterials[0].mainTexture != null &&
+                          AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Cass/Map/ENV_GRASS.mat") != null &&
+                          AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Cass/Map/ENV_PATH.mat") != null &&
+                          AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Cass/Map/ENV_SKATE_CONCRETE.mat") != null,
+                        "ENV_GRASS / ENV_PATH / ENV_SKATE_CONCRETE materials exist and carry generated textures");
+                    RaycastHit parkHit, skateHit;
+                    bool hitPark = Physics.Raycast(new Vector3(-22f, groundY + 3f, 5f), Vector3.down, out parkHit, 8f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitSkate = Physics.Raycast(new Vector3(-68f, groundY + 3f, 1f), Vector3.down, out skateHit, 8f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitPark && parkHit.collider.gameObject.name == "PARKS" && Mathf.Abs(parkHit.point.y - (groundY + 0.012f)) < 0.05f &&
+                          hitSkate && skateHit.collider.gameObject.name == "SKATE" && Mathf.Abs(skateHit.point.y - (groundY + 0.06f)) < 0.12f,
+                        "park grass + skate plaza raycasts land on PARKS/SKATE colliders parkY=" + (hitPark ? parkHit.point.y.ToString("0.000") : "none") +
+                        " skateY=" + (hitSkate ? skateHit.point.y.ToString("0.000") : "none"));
+                    // Curved forest road + curved avenue shelf are ROADS asphalt at road lift.
+                    int curveHits = 0;
+                    float[] probeS = { 0.4f, 0.55f };
+                    for (int c = CassWorldLayout.CurveForest; c <= CassWorldLayout.CurveAvenue; c++)
+                    {
+                        List<CassWorldLayout.HighwayPoint> cpts = CassWorldLayout.SampleExtraCurve(c);
+                        CassWorldLayout.HighwayPoint cpm = CassWorldLayout.EvaluateAlong(cpts, cpts[cpts.Count - 1].S * probeS[c - CassWorldLayout.CurveForest]);
+                        RaycastHit cHit;
+                        bool ok = Physics.Raycast(new Vector3(cpm.Pos.x, groundY + 4f, cpm.Pos.y), Vector3.down, out cHit, 9f, ~0, QueryTriggerInteraction.Ignore) &&
+                                  cHit.collider.gameObject.name == "ROADS" && Mathf.Abs(cHit.point.y - (groundY + CassWorldLayout.RoadLift)) < 0.06f;
+                        if (ok) curveHits++;
+                        else Debug.Log("[SMOKE] extra curve " + c + " miss at " + cpm.Pos.ToString("0.0") + " hit=" + (cHit.collider != null ? cHit.collider.name : "none"));
+                    }
+                    Check(curveHits == 2, "curved forest road + curved avenue shelf are drivable ROADS ribbons hits=" + curveHits + "/2");
+                }
+                if (propsBuilt)
+                {
+                    Vector3[] allPropsVerts = propsMf.sharedMesh.vertices;
+                    Matrix4x4 allPropsM = tProps.localToWorldMatrix;
+                    int dinerSignVerts = 0, skaterSignVerts = 0, forestSignVerts = 0, forestCabinVerts = 0, waterTowerVerts = 0;
+                    for (int i = 0; i < allPropsVerts.Length; i++)
+                    {
+                        Vector3 w = allPropsM.MultiplyPoint3x4(allPropsVerts[i]);
+                        if (w.x > 15.5f && w.x < 28.5f && w.z > 50.4f && w.z < 50.8f && w.y > groundY + 4.8f && w.y < groundY + 7.4f) dinerSignVerts++;
+                        if (w.x > -56f && w.x < -48f && w.z > 21.0f && w.z < 22.2f && w.y > groundY + 4.5f && w.y < groundY + 7.4f) skaterSignVerts++;
+                        if (w.x > 124f && w.x < 136f && w.z > 78f && w.z < 81f && w.y > groundY + 4.5f && w.y < groundY + 7.2f) forestSignVerts++;
+                        if (w.x > 652f && w.x < 670f && w.z > 191f && w.z < 207f && w.y > groundY + 0.8f && w.y < groundY + 5.5f) forestCabinVerts++;
+                        if (w.x > -102.5f && w.x < -93.5f && w.y > groundY + 14.4f && w.y < groundY + 24.6f) waterTowerVerts++;
+                    }
+                    Check(dinerSignVerts > 60 && skaterSignVerts > 60 && forestSignVerts > 60,
+                        "PROPS carry DINER / SKATE / FOREST block-letter signs verts=" + dinerSignVerts + "/" + skaterSignVerts + "/" + forestSignVerts);
+                    Check(forestCabinVerts > 100 && waterTowerVerts > 200,
+                        "PROPS carry forest clearing cabin + 22 m water tower verts=" + forestCabinVerts + "/" + waterTowerVerts);
                 }
 
                 // Street furniture is verified; parked cars sit in the road shoulders, so
@@ -4502,7 +4741,7 @@ namespace CassPrototype.EditorTools
                     foreach (Transform t in map.transform)
                         if (t.name == "ROADS" || t.name == "ROAD_MARKINGS" || t.name == "SIDEWALKS" || t.name == "HOUSES" || t.name == "BUILDINGS" ||
                             t.name == "HIGHWAY" || t.name == "HIGHWAY_MARKINGS" || t.name == "BRIDGE" || t.name == "RIVER" || t.name == "OFFROAD" ||
-                            t.name == "SPAWN_HOUSE" || t.name == "PROPS")
+                            t.name == "SPAWN_HOUSE" || t.name == "PROPS" || t.name == "PARKS" || t.name == "SKATE")
                             list.Add(t.gameObject);
                 }
                 envRoots = list.ToArray();

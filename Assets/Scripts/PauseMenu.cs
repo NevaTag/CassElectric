@@ -220,13 +220,19 @@ namespace CassPrototype
             Time.timeScale = 1f;
         }
 
+        bool escHeldLast;
+
         void Update()
         {
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+            // Edge-tracked from isPressed: ESC closes the full map first, then modals, then toggles pause.
+            bool escHeld = Keyboard.current != null && Keyboard.current.escapeKey.isPressed;
+            if (escHeld && !escHeldLast)
             {
-                if (CassNetworkUI.CloseModalOnEscape()) return;
-                SetPaused(!IsPaused);
+                if (CassMinimap.AnyFullMapOpen) { CassMinimap.CloseAnyFullMap(); }
+                else if (CassNetworkUI.CloseModalOnEscape()) { }
+                else SetPaused(!IsPaused);
             }
+            escHeldLast = escHeld;
         }
 
         void HookClick(Button button)
