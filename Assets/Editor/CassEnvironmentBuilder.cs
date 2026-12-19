@@ -973,7 +973,12 @@ namespace CassPrototype.EditorTools
                 float w = Rand(rng, 6.8f, 7.4f);
                 if (z + w > RoadZ[RoadZ.Length - 1] + 12f) break;
                 float d = Rand(rng, 7.0f, 7.6f);
-                if (westFront - d >= gb.min.x + 0.8f)
+                // The scenic parkway bows outside the west edge; drop the strip
+                // houses whose lot would sit in its shoulder or lane.
+                float hseX0 = westFront - d, hseZ0 = z, hseZ1 = z + w;
+                bool onParkway = CassWorldLayout.NearExtraCurve(CassWorldLayout.CurveParkway,
+                    hseX0, westFront, hseZ0, hseZ1, CassWorldLayout.ParkwayHalfWidth + 3.2f);
+                if (!onParkway && westFront - d >= gb.min.x + 0.8f)
                 {
                     AddHouse(hse, groundY, Vector3.back, Vector3.right, westFront - d * 0.5f, z + w * 0.5f, w, d,
                         Rand(rng, 2.8f, 3.4f), Rand(rng, 1.15f, 1.75f), PickWall(rng), PickRoof(rng), rng);

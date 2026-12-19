@@ -108,14 +108,25 @@ namespace CassPrototype.EditorTools
             QuadTop(m, ParkPath, mx - cw, mx + cw, z0 + p1, mz - fountainR, py);
             QuadTop(m, ParkPath, mx - cw, mx + cw, mz + fountainR, z1 - p1, py);
 
-            // Fountain plaza + basin.
+            // Fountain plaza + raised basin water.
             BuildDisc(m, ParkPath, mx, mz, fountainR, py, 20);
-            BuildDisc(m, ParkWater, mx, mz, 2.1f, py + 0.02f, 20);
             BuildRingWall(m, ParkConcrete, mx, mz, 2.35f, py, py + 0.42f, 16);
-            // Central pedestal + top bowl.
-            BuildCylinder(m, ParkConcrete, mx, mz, 0.34f, py, py + 1.9f, 10);
-            BuildDisc(m, ParkConcrete, mx, mz, 0.72f, py + 1.94f, 10);
-            BuildDisc(m, ParkWater, mx, mz, 0.58f, py + 1.97f, 10);
+            BuildDisc(m, ParkWater, mx, mz, 2.1f, py + 0.36f, 20);
+            // Tiered centre fountain: plinth, two raised water bowls on stems, finial.
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.70f, py, py + 0.22f, 14);
+            BuildDisc(m, ParkConcrete, mx, mz, 0.70f, py + 0.22f, 14);
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.24f, py + 0.22f, py + 0.90f, 12);
+            BuildDiscDown(m, ParkConcrete, mx, mz, 1.15f, py + 0.86f, 20);
+            BuildCylinder(m, ParkConcrete, mx, mz, 1.15f, py + 0.86f, py + 0.98f, 20);
+            BuildDisc(m, ParkConcrete, mx, mz, 1.15f, py + 0.98f, 20);
+            BuildDisc(m, ParkWater, mx, mz, 1.00f, py + 1.02f, 20);
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.19f, py + 0.98f, py + 1.55f, 12);
+            BuildDiscDown(m, ParkConcrete, mx, mz, 0.64f, py + 1.50f, 16);
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.64f, py + 1.50f, py + 1.60f, 16);
+            BuildDisc(m, ParkConcrete, mx, mz, 0.64f, py + 1.60f, 16);
+            BuildDisc(m, ParkWater, mx, mz, 0.52f, py + 1.64f, 16);
+            BuildCylinder(m, ParkConcrete, mx, mz, 0.10f, py + 1.60f, py + 1.90f, 10);
+            BuildDisc(m, ParkConcrete, mx, mz, 0.16f, py + 1.92f, 10);
 
             // Pond in the south-east quadrant with a stone kerb.
             Vector2 pond = CassWorldLayout.ParkPondCentre;
@@ -177,6 +188,13 @@ namespace CassPrototype.EditorTools
             }
             BuildDisc(m, SkateConc, bx, bz, 3.05f, gy + 0.10f, N);
 
+            // Entry ramp on the west side: rises from the plaza over the outer
+            // wall to the metal coping deck so the bowl can be ridden in and out.
+            float rampRun = 3.4f;
+            float rampX0 = bx - rimOut - rampRun, rampX1 = bx - rimOut;
+            float rampZ0 = bz - 2.5f, rampZ1 = bz + 2.5f;
+            RampWedgeX(m, SkateConc, rampX0, rampX1, rampZ0, rampZ1, gy, gy + rimH, true);
+
             // Quarter pipe on the north edge (rises toward +Z, faces the plaza).
             float[] qpZ = { 17.3f, 17.9f, 18.5f, 19.1f, 19.7f, 20.3f, 20.9f };
             float[] qpY = { 0.00f, 0.22f, 0.62f, 1.15f, 1.72f, 2.02f, 2.10f };
@@ -200,8 +218,9 @@ namespace CassPrototype.EditorTools
             // Coping pipe along the lip.
             AxisBox(m, SkateMetal, qx0, qx1, gy + 1.98f, gy + 2.12f, 20.84f, 21.0f);
 
-            // Street-course: funbox with sloped sides.
-            float fx = -58f, fz = 12.6f;
+            // Street-course: funbox with sloped sides, parked on the east strip
+            // clear of the bowl transition.
+            float fx = -47.8f, fz = 12.2f;
             float fhx = 1.8f, fhz = 1.8f, fh = 0.55f;
             QuadTop(m, SkateConc, fx - fhx, fx + fhx, fz - fhz, fz + fhz, gy + fh);
             // Kick ramps either side (wedges sloping up to the box).
@@ -272,6 +291,40 @@ namespace CassPrototype.EditorTools
                 Vector3 p0 = new Vector3(cx + Mathf.Cos(a0) * r, y, cz + Mathf.Sin(a0) * r);
                 Vector3 p1 = new Vector3(cx + Mathf.Cos(a1) * r, y, cz + Mathf.Sin(a1) * r);
                 m.Tri(sub, c, p1, p0);
+            }
+        }
+
+        // Downward-facing disc (normal -Y), used for bowl undersides seen from below.
+        static void BuildDiscDown(MeshData m, int sub, float cx, float cz, float r, float y, int segments)
+        {
+            Vector3 c = new Vector3(cx, y, cz);
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = (i / (float)segments) * Mathf.PI * 2f;
+                float a1 = ((i + 1) / (float)segments) * Mathf.PI * 2f;
+                Vector3 p0 = new Vector3(cx + Mathf.Cos(a0) * r, y, cz + Mathf.Sin(a0) * r);
+                Vector3 p1 = new Vector3(cx + Mathf.Cos(a1) * r, y, cz + Mathf.Sin(a1) * r);
+                m.Tri(sub, c, p0, p1);
+            }
+        }
+
+        // Sloped ramp whose rise runs along X, with triangular cheeks down to the slab.
+        static void RampWedgeX(MeshData m, int sub, float x0, float x1, float z0, float z1, float yLow, float yHigh, bool lowAtMinX)
+        {
+            float yA = lowAtMinX ? yLow : yHigh;
+            float yB = lowAtMinX ? yHigh : yLow;
+            Vector3 a = new Vector3(x0, yA, z0), b = new Vector3(x0, yA, z1);
+            Vector3 c = new Vector3(x1, yB, z1), d = new Vector3(x1, yB, z0);
+            m.Quad(sub, a, b, c, d);
+            if (lowAtMinX)
+            {
+                m.Tri(sub, new Vector3(x0, yLow, z0), new Vector3(x1, yHigh, z0), new Vector3(x1, yLow, z0));
+                m.Tri(sub, new Vector3(x0, yLow, z1), new Vector3(x1, yLow, z1), new Vector3(x1, yHigh, z1));
+            }
+            else
+            {
+                m.Tri(sub, new Vector3(x0, yHigh, z0), new Vector3(x1, yLow, z0), new Vector3(x0, yLow, z0));
+                m.Tri(sub, new Vector3(x0, yHigh, z1), new Vector3(x0, yLow, z1), new Vector3(x1, yLow, z1));
             }
         }
 

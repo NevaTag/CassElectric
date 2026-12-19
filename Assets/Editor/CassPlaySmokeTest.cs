@@ -3530,6 +3530,27 @@ namespace CassPrototype.EditorTools
                     "ROADS mesh bounds cover grid + curved parkway + forest road bounds=" + roadBounds.size.ToString("0.0"));
                 Check(hb.size.x > 600f && hb.size.z > 500f,
                     "HOUSES outer rows grew with the grid bounds=" + hb.size.ToString("0"));
+                // The curved parkway runs past the west edge: no house may sit in its corridor.
+                List<CassWorldLayout.HighwayPoint> pkHousePts = CassWorldLayout.SampleParkway();
+                float pkHouseMinSq = float.MaxValue;
+                int pkHouseVerts = 0;
+                Vector3[] hv = housesMf.sharedMesh.vertices;
+                Matrix4x4 hseM = mapT.localToWorldMatrix;
+                for (int i = 0; i < hv.Length; i++)
+                {
+                    Vector3 w = hseM.MultiplyPoint3x4(hv[i]);
+                    if (w.x < -445f || w.x > -300f || w.z < -385f || w.z > -195f) continue;
+                    pkHouseVerts++;
+                    for (int p = 0; p < pkHousePts.Count; p++)
+                    {
+                        float dx = w.x - pkHousePts[p].Pos.x, dz = w.z - pkHousePts[p].Pos.y;
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < pkHouseMinSq) pkHouseMinSq = d2;
+                    }
+                }
+                Check(pkHouseVerts > 500 && pkHouseMinSq > 7.5f * 7.5f,
+                    "curved parkway corridor is clear of houses minDist=" + Mathf.Sqrt(pkHouseMinSq).ToString("0.00") +
+                    " m verts=" + pkHouseVerts);
                 Transform groundCube = mapT.Find("Cube");
                 Check(groundCube != null && Mathf.Abs(groundCube.localScale.x - 1180f) < 0.5f &&
                       Mathf.Abs(groundCube.localScale.z - 666f) < 0.5f,
@@ -3694,6 +3715,48 @@ namespace CassPrototype.EditorTools
                           hitSkate && skateHit.collider.gameObject.name == "SKATE" && Mathf.Abs(skateHit.point.y - (groundY + 0.06f)) < 0.12f,
                         "park grass + skate plaza raycasts land on PARKS/SKATE colliders parkY=" + (hitPark ? parkHit.point.y.ToString("0.000") : "none") +
                         " skateY=" + (hitSkate ? skateHit.point.y.ToString("0.000") : "none"));
+
+                    // ---- park fountain: tiered bowls on stems, no bare cylinder ----
+                    RaycastHit fBasinHit, fLowHit, fUpHit, fFinHit;
+                    bool hitFBasin = Physics.Raycast(new Vector3(-16.3f, groundY + 6f, 10f), Vector3.down, out fBasinHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitFLow = Physics.Raycast(new Vector3(-17.15f, groundY + 6f, 10f), Vector3.down, out fLowHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitFUp = Physics.Raycast(new Vector3(-17.55f, groundY + 6f, 10f), Vector3.down, out fUpHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitFFin = Physics.Raycast(new Vector3(-18f, groundY + 6f, 10f), Vector3.down, out fFinHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitFBasin && fBasinHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fBasinHit.point.y - (groundY + 0.382f)) < 0.05f &&
+                          hitFLow && fLowHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fLowHit.point.y - (groundY + 1.042f)) < 0.05f &&
+                          hitFUp && fUpHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fUpHit.point.y - (groundY + 1.662f)) < 0.05f &&
+                          hitFFin && fFinHit.collider.gameObject.name == "PARKS" && Mathf.Abs(fFinHit.point.y - (groundY + 1.942f)) < 0.05f,
+                        "park fountain reads as tiered basin/bowls/finial basin=" + (hitFBasin ? (fBasinHit.point.y - groundY).ToString("0.00") : "none") +
+                        " low=" + (hitFLow ? (fLowHit.point.y - groundY).ToString("0.00") : "none") +
+                        " upper=" + (hitFUp ? (fUpHit.point.y - groundY).ToString("0.00") : "none") +
+                        " finial=" + (hitFFin ? (fFinHit.point.y - groundY).ToString("0.00") : "none"));
+
+                    // ---- skate bowl: west entry ramp up to the coping + funbox clear of the dish ----
+                    RaycastHit rampBotHit, rampMidHit, rampTopHit, copingHit, besideHit, bowlFloorHit, oldBoxHit, newBoxHit;
+                    bool hitRampBot = Physics.Raycast(new Vector3(-69.5f, groundY + 6f, 6.5f), Vector3.down, out rampBotHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitRampMid = Physics.Raycast(new Vector3(-68.0f, groundY + 6f, 6.5f), Vector3.down, out rampMidHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitRampTop = Physics.Raycast(new Vector3(-66.5f, groundY + 6f, 6.5f), Vector3.down, out rampTopHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitCoping = Physics.Raycast(new Vector3(-66.0f, groundY + 6f, 6.5f), Vector3.down, out copingHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitBeside = Physics.Raycast(new Vector3(-68.0f, groundY + 6f, 2.5f), Vector3.down, out besideHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitBowlFloor = Physics.Raycast(new Vector3(-58f, groundY + 6f, 6.5f), Vector3.down, out bowlFloorHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitOldBox = Physics.Raycast(new Vector3(-59.7f, groundY + 6f, 13.9f), Vector3.down, out oldBoxHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    bool hitNewBox = Physics.Raycast(new Vector3(-47.8f, groundY + 6f, 12.2f), Vector3.down, out newBoxHit, 12f, ~0, QueryTriggerInteraction.Ignore);
+                    Check(hitRampBot && rampBotHit.collider.gameObject.name == "SKATE" && Mathf.Abs(rampBotHit.point.y - (groundY + 0.090f)) < 0.06f &&
+                          hitRampMid && rampMidHit.collider.gameObject.name == "SKATE" && Mathf.Abs(rampMidHit.point.y - (groundY + 0.664f)) < 0.06f &&
+                          hitRampTop && rampTopHit.collider.gameObject.name == "SKATE" && Mathf.Abs(rampTopHit.point.y - (groundY + 1.237f)) < 0.07f &&
+                          hitCoping && copingHit.collider.gameObject.name == "SKATE" && Mathf.Abs(copingHit.point.y - (groundY + 1.314f)) < 0.06f &&
+                          hitBeside && besideHit.collider.gameObject.name == "SKATE" && Mathf.Abs(besideHit.point.y - (groundY + 0.014f)) < 0.05f,
+                        "skate bowl west entry ramp climbs from plaza to coping bot=" + (hitRampBot ? (rampBotHit.point.y - groundY).ToString("0.00") : "none") +
+                        " mid=" + (hitRampMid ? (rampMidHit.point.y - groundY).ToString("0.00") : "none") +
+                        " top=" + (hitRampTop ? (rampTopHit.point.y - groundY).ToString("0.00") : "none") +
+                        " coping=" + (hitCoping ? (copingHit.point.y - groundY).ToString("0.00") : "none") +
+                        " beside=" + (hitBeside ? (besideHit.point.y - groundY).ToString("0.00") : "none"));
+                    Check(hitBowlFloor && bowlFloorHit.collider.gameObject.name == "SKATE" && Mathf.Abs(bowlFloorHit.point.y - (groundY + 0.114f)) < 0.06f &&
+                          hitOldBox && oldBoxHit.collider.gameObject.name == "SKATE" && oldBoxHit.point.y > groundY + 1.1f &&
+                          hitNewBox && newBoxHit.collider.gameObject.name == "SKATE" && Mathf.Abs(newBoxHit.point.y - (groundY + 0.564f)) < 0.06f,
+                        "skate bowl dish clear: floor=" + (hitBowlFloor ? (bowlFloorHit.point.y - groundY).ToString("0.00") : "none") +
+                        " old funbox spot=" + (hitOldBox ? (oldBoxHit.point.y - groundY).ToString("0.00") : "none") +
+                        " funbox deck=" + (hitNewBox ? (newBoxHit.point.y - groundY).ToString("0.00") : "none"));
                     // Curved forest road + curved avenue shelf are ROADS asphalt at road lift.
                     int curveHits = 0;
                     float[] probeS = { 0.4f, 0.55f };
